@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "plugins": [
+    {
+      "id": "raell-dashboard",
+      "name": "Raell Dashboard",
+      "version": "1.0.0",
+      "official": false,
+      "author": "Raell",
+      "description": "A polished personal dashboard for Noctalia Shell with media, system controls, capture tools, weather, calendar, notifications, and visualizers.",
+      "repository": "https://github.com/raellx22/raell-noctalia-plugins",
+      "minNoctaliaVersion": "4.4.1",
+      "license": "MIT",
+      "tags": [
+        "Bar",
+        "Panel",
+        "System",
+        "Utility",
+        "Hyprland"
+      ],
+      "lastUpdated": "2026-05-24T16:45:00-03:00"
+    }
+  ]
+}

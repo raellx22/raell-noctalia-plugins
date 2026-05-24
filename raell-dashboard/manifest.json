@@ -1,0 +1,57 @@
+{
+  "id": "raell-dashboard",
+  "name": "Raell Dashboard",
+  "version": "1.0.0",
+  "minNoctaliaVersion": "4.4.1",
+  "author": "Raell",
+  "license": "MIT",
+  "repository": "https://github.com/raellx22/raell-noctalia-plugins",
+  "description": "A polished personal dashboard for Noctalia Shell with media, system controls, capture tools, weather, calendar, notifications, and visualizers.",
+  "tags": [
+    "Bar",
+    "Panel",
+    "System",
+    "Utility"
+  ],
+  "entryPoints": {
+    "main": "Main.qml",
+    "barWidget": "BarWidget.qml",
+    "panel": "Panel.qml",
+    "settings": "Settings.qml"
+  },
+  "dependencies": {
+    "plugins": []
+  },
+  "metadata": {
+    "defaultSettings": {
+      "avatarPath": "",
+      "panelDetached": true,
+      "panelPosition": "center",
+      "followBarEdge": true,
+      "panelWidth": 1120,
+      "panelHeight": 700,
+      "panelScale": 1,
+      "mediaVisualizerEffect": "bars",
+      "avatarMusicEffect": "ring",
+      "profileDanceGifPath": "",
+      "showProfileDanceGif": true,
+      "showBarMediaInfo": true,
+      "barMediaShowWhenPaused": false,
+      "barMediaShowAlbumArt": true,
+      "barMediaShowVisualizer": true,
+      "barMediaVisualizerType": "linear",
+      "barMediaShowProgressRing": true,
+      "barMediaShowArtistFirst": true,
+      "barMediaScrollingMode": "hover",
+      "barMediaLayout": "auto",
+      "barMediaMaxWidth": 170,
+      "barMediaUseFixedWidth": false,
+      "barMediaTextColor": "none",
+      "showNotifications": true,
+      "showMedia": true,
+      "showCalendar": true,
+      "showRecordingCard": true,
+      "iconName": "layout-dashboard"
+    }
+  }
+}
