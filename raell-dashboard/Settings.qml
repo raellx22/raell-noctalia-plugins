@@ -19,8 +19,10 @@ ColumnLayout {
   property real editPanelScale: cfg.panelScale ?? defaults.panelScale ?? 1
   property string editMediaVisualizerEffect: cfg.mediaVisualizerEffect ?? defaults.mediaVisualizerEffect ?? "bars"
   property string editAvatarMusicEffect: cfg.avatarMusicEffect ?? defaults.avatarMusicEffect ?? "ring"
+  property string editAvatarShape: cfg.avatarShape ?? defaults.avatarShape ?? "circle"
   property string editProfileDanceGifPath: cfg.profileDanceGifPath ?? defaults.profileDanceGifPath ?? ""
   property bool editShowProfileDanceGif: cfg.showProfileDanceGif ?? defaults.showProfileDanceGif ?? true
+  property bool editShowProfileWallpaper: cfg.showProfileWallpaper ?? defaults.showProfileWallpaper ?? true
   property bool editShowBarMediaInfo: cfg.showBarMediaInfo ?? defaults.showBarMediaInfo ?? true
   property bool editBarMediaShowWhenPaused: cfg.barMediaShowWhenPaused ?? defaults.barMediaShowWhenPaused ?? false
   property bool editBarMediaShowAlbumArt: cfg.barMediaShowAlbumArt ?? defaults.barMediaShowAlbumArt ?? true
@@ -154,6 +156,34 @@ ColumnLayout {
     onTextChanged: root.editAvatarPath = text
   }
 
+  NToggle {
+    Layout.fillWidth: true
+    label: pluginApi?.tr("settings.showProfileWallpaper")
+    description: pluginApi?.tr("settings.showProfileWallpaperDesc")
+    checked: root.editShowProfileWallpaper
+    onToggled: checked => root.editShowProfileWallpaper = checked
+    defaultValue: defaults.showProfileWallpaper ?? true
+  }
+
+  NComboBox {
+    Layout.fillWidth: true
+    label: pluginApi?.tr("settings.avatarShape")
+    description: pluginApi?.tr("settings.avatarShapeDesc")
+    model: [
+      {
+        "key": "circle",
+        "name": pluginApi?.tr("settings.avatarShapeCircle")
+      },
+      {
+        "key": "rounded",
+        "name": pluginApi?.tr("settings.avatarShapeRounded")
+      }
+    ]
+    currentKey: root.editAvatarShape
+    onSelected: key => root.editAvatarShape = key
+    defaultValue: defaults.avatarShape ?? "circle"
+  }
+
   ColumnLayout {
     Layout.fillWidth: true
     spacing: Style.marginS
@@ -268,6 +298,18 @@ ColumnLayout {
       {
         "key": "both",
         "name": pluginApi?.tr("settings.avatarEffectBoth")
+      },
+      {
+        "key": "glow",
+        "name": pluginApi?.tr("settings.avatarEffectGlow")
+      },
+      {
+        "key": "orbit",
+        "name": pluginApi?.tr("settings.avatarEffectOrbit")
+      },
+      {
+        "key": "studio",
+        "name": pluginApi?.tr("settings.avatarEffectStudio")
       }
     ]
     currentKey: root.editAvatarMusicEffect
@@ -528,8 +570,10 @@ ColumnLayout {
     pluginApi.pluginSettings.panelScale = root.editPanelScale;
     pluginApi.pluginSettings.mediaVisualizerEffect = root.editMediaVisualizerEffect;
     pluginApi.pluginSettings.avatarMusicEffect = root.editAvatarMusicEffect;
+    pluginApi.pluginSettings.avatarShape = root.editAvatarShape;
     pluginApi.pluginSettings.profileDanceGifPath = root.editProfileDanceGifPath;
     pluginApi.pluginSettings.showProfileDanceGif = root.editShowProfileDanceGif;
+    pluginApi.pluginSettings.showProfileWallpaper = root.editShowProfileWallpaper;
     pluginApi.pluginSettings.showBarMediaInfo = root.editShowBarMediaInfo;
     pluginApi.pluginSettings.barMediaShowWhenPaused = root.editBarMediaShowWhenPaused;
     pluginApi.pluginSettings.barMediaShowAlbumArt = root.editBarMediaShowAlbumArt;

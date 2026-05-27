@@ -41,12 +41,16 @@ Item {
   readonly property real maxWidth: cfg.barMediaMaxWidth ?? defaults.barMediaMaxWidth ?? 170
   readonly property string mediaLayout: cfg.barMediaLayout ?? defaults.barMediaLayout ?? "auto"
   readonly property bool mediaBeforeIcon: mediaLayout === "media-left" || (mediaLayout === "auto" && section === "right")
+  readonly property bool mediaControlsOnLeft: section === "right" || mediaBeforeIcon
   readonly property string scrollingMode: cfg.barMediaScrollingMode ?? defaults.barMediaScrollingMode ?? "hover"
   readonly property string textColorKey: cfg.barMediaTextColor ?? defaults.barMediaTextColor ?? "none"
   readonly property color textColor: Color.resolveColorKey(textColorKey)
   readonly property int dashboardIconSize: Style.toOdd(capsuleHeight * 0.72)
   readonly property int artSize: Style.toOdd(capsuleHeight * 0.75)
+  readonly property int hoverControlSize: Style.toOdd(capsuleHeight * 0.72)
   readonly property int progressWidth: 2
+  readonly property bool mediaHoverExpanded: showMediaMode && !isVertical && (mainMouseArea.containsMouse || mediaControlsHover.hovered)
+  readonly property real mediaControlsWidth: mediaHoverExpanded ? (hoverControlSize * 3 + Style.margin2XS) : 0
   readonly property string title: {
     if (!hasPlayer)
       return pluginApi?.tr("bar.tooltip") || "Raell Dashboard";
@@ -89,7 +93,7 @@ Item {
   readonly property real contentWidth: {
     if (!showMediaMode)
       return capsuleHeight;
-    return dashboardIconSize + Style.marginS + mediaInfoWidth + Style.margin2S;
+    return dashboardIconSize + Style.marginS + mediaInfoWidth + mediaControlsWidth + Style.margin2S + (mediaHoverExpanded ? Style.marginS : 0);
   }
 
   Layout.preferredHeight: isVertical ? -1 : Style.getBarHeightForScreen(screenName)
@@ -182,8 +186,8 @@ Item {
 
     RowLayout {
       anchors.fill: parent
-      anchors.leftMargin: root.isVertical ? 0 : Style.marginS
-      anchors.rightMargin: root.isVertical ? 0 : Style.marginS
+      anchors.leftMargin: root.isVertical ? 0 : (Style.marginS + (root.mediaControlsOnLeft ? root.mediaControlsWidth + (root.mediaHoverExpanded ? Style.marginS : 0) : 0))
+      anchors.rightMargin: root.isVertical ? 0 : (Style.marginS + (!root.mediaControlsOnLeft ? root.mediaControlsWidth + (root.mediaHoverExpanded ? Style.marginS : 0) : 0))
       spacing: Style.marginS
       visible: !root.isVertical && root.showMediaMode
       layoutDirection: root.mediaBeforeIcon ? Qt.RightToLeft : Qt.LeftToRight
@@ -193,14 +197,6 @@ Item {
         Layout.preferredWidth: root.dashboardIconSize
         Layout.preferredHeight: root.dashboardIconSize
         Layout.alignment: Qt.AlignVCenter
-
-        Rectangle {
-          anchors.fill: parent
-          radius: width / 2
-          color: Qt.alpha(Color.mSurface, 0.34)
-          border.width: Style.borderS
-          border.color: root.musicPlaying ? Qt.alpha(Color.mPrimary, 0.38) : Qt.alpha(Color.mOutline, 0.18)
-        }
 
         NIcon {
           anchors.centerIn: parent
@@ -218,6 +214,7 @@ Item {
         layoutDirection: Qt.LeftToRight
 
         Item {
+          readonly property bool hasArt: root.showAlbumArt && MediaService.trackArtUrl !== ""
           visible: root.showAlbumArt || root.showProgressRing
           Layout.preferredWidth: visible ? root.artSize : 0
           Layout.preferredHeight: visible ? root.artSize : 0
@@ -225,19 +222,26 @@ Item {
 
           ProgressRing {
             anchors.fill: parent
-            visible: root.showProgressRing
+            visible: root.showProgressRing && parent.hasArt
             progress: MediaService.trackLength > 0 ? MediaService.currentPosition / MediaService.trackLength : 0
             lineWidth: root.progressWidth
           }
 
           NImageRounded {
-            visible: root.showAlbumArt
+            visible: parent.hasArt
             anchors.fill: parent
             anchors.margins: root.showProgressRing ? root.progressWidth * 2 : 0
             radius: width / 2
             imagePath: MediaService.trackArtUrl
-            fallbackIcon: "music"
             imageFillMode: Image.PreserveAspectCrop
+          }
+
+          NIcon {
+            visible: !parent.hasArt
+            anchors.centerIn: parent
+            icon: "music"
+            pointSize: Style.fontSizeL
+            color: Color.mOnSurface
           }
         }
 
@@ -272,6 +276,7 @@ Item {
     }
 
     Item {
+      readonly property bool hasArt: root.showAlbumArt && MediaService.trackArtUrl !== ""
       visible: root.isVertical && root.showMediaMode
       width: root.artSize
       height: root.artSize
@@ -280,19 +285,26 @@ Item {
 
       ProgressRing {
         anchors.fill: parent
-        visible: root.showProgressRing
+        visible: root.showProgressRing && parent.hasArt
         progress: MediaService.trackLength > 0 ? MediaService.currentPosition / MediaService.trackLength : 0
         lineWidth: root.progressWidth
       }
 
       NImageRounded {
-        visible: root.showAlbumArt
+        visible: parent.hasArt
         anchors.fill: parent
         anchors.margins: root.showProgressRing ? root.progressWidth * 2 : 0
         radius: width / 2
         imagePath: MediaService.trackArtUrl
-        fallbackIcon: "music"
         imageFillMode: Image.PreserveAspectCrop
+      }
+
+      NIcon {
+        visible: !parent.hasArt
+        anchors.centerIn: parent
+        icon: "music"
+        pointSize: Style.fontSizeL
+        color: Color.mOnSurface
       }
     }
 
@@ -335,6 +347,70 @@ Item {
 
     onEntered: TooltipService.show(root, root.showMediaMode ? root.title : pluginApi?.tr("bar.tooltip"), BarService.getTooltipDirection(root.screen?.name))
     onExited: TooltipService.hide()
+  }
+
+  RowLayout {
+    id: mediaControls
+
+    anchors.left: root.mediaControlsOnLeft ? container.left : undefined
+    anchors.right: root.mediaControlsOnLeft ? undefined : container.right
+    anchors.leftMargin: Style.marginS
+    anchors.rightMargin: Style.marginS
+    anchors.verticalCenter: container.verticalCenter
+    spacing: Style.marginXXS
+    visible: root.mediaHoverExpanded
+    opacity: visible ? 1 : 0
+    z: 30
+
+    Behavior on opacity {
+      NumberAnimation { duration: Style.animationFast; easing.type: Easing.OutCubic }
+    }
+
+    HoverHandler {
+      id: mediaControlsHover
+    }
+
+    NIconButton {
+      icon: "player-track-prev"
+      baseSize: root.hoverControlSize
+      enabled: MediaService.canGoPrevious
+      tooltipText: pluginApi?.tr("bar.previous")
+      colorBg: Qt.alpha(Color.mSurface, 0.42)
+      colorBgHover: Color.mPrimary
+      colorFg: Color.mOnSurface
+      colorFgHover: Color.mOnPrimary
+      colorBorder: Qt.alpha(Color.mOutline, 0.16)
+      colorBorderHover: Color.mPrimary
+      onClicked: MediaService.previous()
+    }
+
+    NIconButton {
+      icon: MediaService.isPlaying ? "player-pause" : "player-play"
+      baseSize: root.hoverControlSize
+      enabled: root.hasPlayer
+      tooltipText: MediaService.isPlaying ? pluginApi?.tr("bar.pause") : pluginApi?.tr("bar.play")
+      colorBg: Qt.alpha(Color.mPrimary, 0.22)
+      colorBgHover: Color.mPrimary
+      colorFg: Color.mOnSurface
+      colorFgHover: Color.mOnPrimary
+      colorBorder: Qt.alpha(Color.mPrimary, 0.42)
+      colorBorderHover: Color.mPrimary
+      onClicked: MediaService.playPause()
+    }
+
+    NIconButton {
+      icon: "player-track-next"
+      baseSize: root.hoverControlSize
+      enabled: MediaService.canGoNext
+      tooltipText: pluginApi?.tr("bar.next")
+      colorBg: Qt.alpha(Color.mSurface, 0.42)
+      colorBgHover: Color.mPrimary
+      colorFg: Color.mOnSurface
+      colorFgHover: Color.mOnPrimary
+      colorBorder: Qt.alpha(Color.mOutline, 0.16)
+      colorBorderHover: Color.mPrimary
+      onClicked: MediaService.next()
+    }
   }
 
   NPopupContextMenu {

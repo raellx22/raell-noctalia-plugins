@@ -8,6 +8,7 @@ import qs.Modules.Cards
 import qs.Modules.Panels.Settings
 import qs.Services.Compositor
 import qs.Services.Hardware
+import qs.Services.Location
 import qs.Services.Media
 import qs.Services.Networking
 import qs.Services.Noctalia
@@ -37,8 +38,15 @@ Item {
   readonly property string profileDanceGifPath: cfg.profileDanceGifPath ?? defaults.profileDanceGifPath ?? ""
   readonly property string resolvedProfileDanceGifPath: profileDanceGifPath !== "" ? Settings.preprocessPath(profileDanceGifPath) : ""
   readonly property bool showProfileDanceGif: cfg.showProfileDanceGif ?? defaults.showProfileDanceGif ?? true
+  readonly property bool showProfileWallpaper: cfg.showProfileWallpaper ?? defaults.showProfileWallpaper ?? true
+  readonly property string profileWallpaperPath: {
+    if (!showProfileWallpaper)
+      return "";
+    return WallpaperService.getWallpaper(activeScreen?.name ?? "") || "";
+  }
   readonly property string mediaVisualizerEffect: cfg.mediaVisualizerEffect ?? defaults.mediaVisualizerEffect ?? "bars"
   readonly property string avatarMusicEffect: cfg.avatarMusicEffect ?? defaults.avatarMusicEffect ?? "ring"
+  readonly property string avatarShape: cfg.avatarShape ?? defaults.avatarShape ?? "circle"
   readonly property bool musicActive: MediaService.currentPlayer !== null && MediaService.isPlaying
   readonly property string panelSpectrumComponentId: "plugin:raell-dashboard:panel:" + (activeScreen?.name ?? "unknown")
   readonly property bool needsPanelSpectrum: musicActive && mediaVisualizerEffect !== "" && mediaVisualizerEffect !== "none"
@@ -57,6 +65,9 @@ Item {
   property real contentPreferredWidth: Math.min(panelBaseWidth * panelUnit, maxPanelWidth)
   property real contentPreferredHeight: Math.min(panelBaseHeight * panelUnit, maxPanelHeight)
   property string expandedNotificationId: ""
+  property string activeDetailView: ""
+  readonly property bool centerDetailOpen: activeDetailView === "performance" || activeDetailView === "audio"
+  readonly property bool rightDetailOpen: activeDetailView === "media" || activeDetailView === "notifications" || activeDetailView === "weather" || activeDetailView === "calendar"
   property var pendingIpcCommand: []
   property string pendingNativePanelName: ""
   property string pendingCaptureAction: ""
@@ -129,6 +140,64 @@ Item {
     if (n < 1024 * 1024)
       return (n / 1024).toFixed(1) + " KB/s";
     return (n / 1024 / 1024).toFixed(1) + " MB/s";
+  }
+
+  function formatGb(value, digits) {
+    const n = Number(value || 0);
+    return n.toFixed(digits ?? 1) + " GiB";
+  }
+
+  function percentText(value) {
+    return Math.round(Number(value || 0)) + "%";
+  }
+
+  function nodeLabel(node) {
+    if (!node)
+      return "--";
+    const props = node.properties || {};
+    return props["node.nick"] || props["node.description"] || props["media.name"] || props["application.name"] || node.description || node.name || "--";
+  }
+
+  function playerLabel(player) {
+    if (!player)
+      return "--";
+    return player.identity || player.desktopEntry || root.tr("player");
+  }
+
+  function mediaProgressRatio() {
+    if (!MediaService.currentPlayer || MediaService.trackLength <= 0)
+      return 0;
+    const ratio = MediaService.currentPosition / MediaService.trackLength;
+    if (isNaN(ratio) || !isFinite(ratio))
+      return 0;
+    return root.clamp(ratio, 0, 1);
+  }
+
+  function weatherTemperature(value) {
+    if (value === undefined || value === null || isNaN(Number(value)))
+      return "--";
+    let temp = Number(value);
+    let suffix = "C";
+    if (Settings.data.location.useFahrenheit) {
+      temp = LocationService.celsiusToFahrenheit(temp);
+      suffix = "F";
+    }
+    return Math.round(temp) + "°" + suffix;
+  }
+
+  function weatherDayLabel(dateText) {
+    if (!dateText)
+      return "--";
+    const date = new Date(String(dateText).replace(/-/g, "/"));
+    return I18n.locale.toString(date, "ddd");
+  }
+
+  function weatherTimeLabel(dateText) {
+    if (!dateText)
+      return "--";
+    const date = new Date(String(dateText).replace(/-/g, "/"));
+    const format = Settings.data.location.use12hourFormat ? "hh:mm AP" : "HH:mm";
+    return I18n.locale.toString(date, format);
   }
 
   function primaryDiskPercent() {
@@ -415,13 +484,13 @@ Item {
 
           QuickActionsCard {
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.round(300 * root.panelUnit)
+            Layout.preferredHeight: Math.round(332 * root.panelUnit)
           }
 
           RecordingCard {
             visible: root.cfg.showRecordingCard ?? root.defaults.showRecordingCard ?? true
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.round((root.toolkitRecording ? 226 : 208) * root.panelUnit)
+            Layout.preferredHeight: Math.round((root.toolkitRecording ? 194 : 164) * root.panelUnit)
 
             Behavior on Layout.preferredHeight {
               NumberAnimation { duration: Style.animationNormal; easing.type: Easing.OutCubic }
@@ -435,11 +504,25 @@ Item {
           spacing: Style.marginL
 
           PerformanceCard {
+            visible: !root.centerDetailOpen
             Layout.fillWidth: true
             Layout.preferredHeight: Math.round(388 * root.panelUnit)
           }
 
           SystemControlsCard {
+            visible: !root.centerDetailOpen
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+          }
+
+          PerformanceDetailsCard {
+            visible: root.activeDetailView === "performance"
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+          }
+
+          AudioDetailsCard {
+            visible: root.activeDetailView === "audio"
             Layout.fillWidth: true
             Layout.fillHeight: true
           }
@@ -451,19 +534,43 @@ Item {
           spacing: Style.marginL
 
           NotificationsCard {
-            visible: root.cfg.showNotifications ?? root.defaults.showNotifications ?? true
+            visible: !root.rightDetailOpen && (root.cfg.showNotifications ?? root.defaults.showNotifications ?? true)
             Layout.fillWidth: true
             Layout.preferredHeight: Math.round(272 * root.panelUnit)
           }
 
           MediaCard {
-            visible: root.cfg.showMedia ?? root.defaults.showMedia ?? true
+            visible: !root.rightDetailOpen && (root.cfg.showMedia ?? root.defaults.showMedia ?? true)
             Layout.fillWidth: true
             Layout.preferredHeight: visible ? Math.round(132 * root.panelUnit) : 0
           }
 
           CalendarShell {
-            visible: root.cfg.showCalendar ?? root.defaults.showCalendar ?? true
+            visible: !root.rightDetailOpen && (root.cfg.showCalendar ?? root.defaults.showCalendar ?? true)
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+          }
+
+          MediaDetailsCard {
+            visible: root.activeDetailView === "media"
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+          }
+
+          NotificationsDetailsCard {
+            visible: root.activeDetailView === "notifications"
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+          }
+
+          WeatherDetailsCard {
+            visible: root.activeDetailView === "weather"
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+          }
+
+          CalendarDetailsCard {
+            visible: root.activeDetailView === "calendar"
             Layout.fillWidth: true
             Layout.fillHeight: true
           }
@@ -490,8 +597,96 @@ Item {
     border.color: Qt.alpha(Color.mOutline, 0.16)
   }
 
+  component SubmoduleButton: Item {
+    id: submoduleButton
+
+    property string labelText: root.tr("openDetails")
+    property string iconName: "chevron-right"
+    property string targetView: ""
+    property var tooltipText: root.tr("details")
+
+    Layout.preferredWidth: Math.max(Math.round(78 * root.panelUnit), contentRow.implicitWidth + Style.marginM * 2)
+    Layout.preferredHeight: Math.round(30 * root.panelUnit)
+    implicitWidth: Layout.preferredWidth
+    implicitHeight: Layout.preferredHeight
+    width: implicitWidth
+    height: implicitHeight
+
+    Rectangle {
+      anchors.fill: parent
+      radius: height / 2
+      color: submoduleHover.hovered ? Color.mPrimary : Qt.alpha(Color.mPrimary, 0.13)
+      border.width: Style.borderS
+      border.color: submoduleHover.hovered ? Color.mPrimary : Qt.alpha(Color.mPrimary, 0.34)
+
+      Behavior on color {
+        ColorAnimation { duration: Style.animationFast; easing.type: Easing.OutCubic }
+      }
+
+      RowLayout {
+        id: contentRow
+        anchors.centerIn: parent
+        spacing: Style.marginXXS
+
+        NText {
+          text: submoduleButton.labelText
+          pointSize: Style.fontSizeXS
+          font.weight: Style.fontWeightSemiBold
+          color: submoduleHover.hovered ? Color.mOnPrimary : Color.mPrimary
+        }
+
+        NIcon {
+          icon: submoduleButton.iconName
+          pointSize: Style.fontSizeS
+          color: submoduleHover.hovered ? Color.mOnPrimary : Color.mPrimary
+        }
+      }
+    }
+
+    HoverHandler {
+      id: submoduleHover
+    }
+
+    TapHandler {
+      onTapped: root.activeDetailView = submoduleButton.targetView
+    }
+
+    MouseArea {
+      anchors.fill: parent
+      hoverEnabled: true
+      cursorShape: Qt.PointingHandCursor
+      acceptedButtons: Qt.NoButton
+      onEntered: TooltipService.show(parent, submoduleButton.tooltipText)
+      onExited: TooltipService.hide()
+    }
+  }
+
   component ProfileCard: DashboardCard {
     clip: true
+
+    ReactiveRoundedImage {
+      anchors.fill: parent
+      visible: root.showProfileWallpaper && root.profileWallpaperPath !== ""
+      radius: Style.radiusM
+      imagePath: root.profileWallpaperPath
+      fallbackIcon: ""
+      opacity: 0.82
+    }
+
+    Rectangle {
+      anchors.fill: parent
+      visible: root.showProfileWallpaper && root.profileWallpaperPath !== ""
+      radius: Style.radiusM
+      color: Qt.rgba(0, 0, 0, 0.50)
+    }
+
+    Rectangle {
+      anchors.fill: parent
+      visible: root.showProfileWallpaper && root.profileWallpaperPath !== ""
+      radius: Style.radiusM
+      color: Color.mPrimary
+      opacity: 0.08
+    }
 
     Item {
       id: profileContent
@@ -512,14 +707,38 @@ Item {
           Layout.preferredWidth: profileContent.avatarSize
           Layout.preferredHeight: profileContent.avatarSize
 
-          readonly property bool ringEffect: root.musicActive && (root.avatarMusicEffect === "ring" || root.avatarMusicEffect === "both")
-          readonly property bool morphEffect: root.musicActive && (root.avatarMusicEffect === "morph" || root.avatarMusicEffect === "both")
+          readonly property bool circleAvatar: root.avatarShape !== "rounded"
+          readonly property real avatarRadius: circleAvatar ? width / 2 : Math.round(Style.radiusL * root.panelUnit)
+          readonly property bool ringEffect: root.musicActive && (root.avatarMusicEffect === "ring" || root.avatarMusicEffect === "both" || root.avatarMusicEffect === "studio")
+          readonly property bool morphEffect: root.musicActive && (root.avatarMusicEffect === "morph" || root.avatarMusicEffect === "both" || root.avatarMusicEffect === "studio")
+          readonly property bool glowEffect: root.musicActive && (root.avatarMusicEffect === "glow" || root.avatarMusicEffect === "studio")
+          readonly property bool orbitEffect: root.musicActive && (root.avatarMusicEffect === "orbit" || root.avatarMusicEffect === "studio")
+
+          Rectangle {
+            anchors.centerIn: parent
+            width: parent.width + Math.round(20 * root.panelUnit)
+            height: parent.height + Math.round(20 * root.panelUnit)
+            radius: avatarStage.circleAvatar ? width / 2 : Style.radiusL
+            color: Color.mPrimary
+            opacity: avatarStage.glowEffect ? 0.12 : 0
+
+            SequentialAnimation on scale {
+              running: avatarStage.glowEffect
+              loops: Animation.Infinite
+              NumberAnimation { to: 1.08; duration: 900; easing.type: Easing.InOutSine }
+              NumberAnimation { to: 0.96; duration: 820; easing.type: Easing.InOutSine }
+            }
+
+            Behavior on opacity {
+              NumberAnimation { duration: Style.animationNormal; easing.type: Easing.OutCubic }
+            }
+          }
 
           Rectangle {
             anchors.centerIn: parent
             width: parent.width + Math.round(6 * root.panelUnit)
-            height: width
-            radius: width / 2
+            height: parent.height + Math.round(6 * root.panelUnit)
+            radius: avatarStage.circleAvatar ? width / 2 : Style.radiusL
             color: "transparent"
             border.width: Math.round(2 * root.panelUnit)
             border.color: Color.mPrimary
@@ -536,8 +755,8 @@ Item {
           Rectangle {
             anchors.centerIn: parent
             width: parent.width + Math.round(12 * root.panelUnit)
-            height: width
-            radius: width / 2
+            height: parent.height + Math.round(12 * root.panelUnit)
+            radius: avatarStage.circleAvatar ? width / 2 : Style.radiusL
             color: "transparent"
             border.width: Math.round(1 * root.panelUnit)
             border.color: Color.mSecondary
@@ -548,6 +767,40 @@ Item {
               loops: Animation.Infinite
               NumberAnimation { to: 1.12; duration: 640; easing.type: Easing.OutCubic }
               NumberAnimation { to: 0.98; duration: 500; easing.type: Easing.InOutSine }
+            }
+          }
+
+          Item {
+            anchors.centerIn: parent
+            width: parent.width + Math.round(18 * root.panelUnit)
+            height: width
+            visible: avatarStage.orbitEffect
+            opacity: avatarStage.orbitEffect ? 1 : 0
+
+            RotationAnimator on rotation {
+              running: avatarStage.orbitEffect
+              loops: Animation.Infinite
+              from: 0
+              to: 360
+              duration: 4400
+            }
+
+            Rectangle {
+              width: Math.round(7 * root.panelUnit)
+              height: width
+              radius: width / 2
+              x: (parent.width - width) / 2
+              y: -height / 2
+              color: Color.mPrimary
+            }
+
+            Rectangle {
+              width: Math.round(5 * root.panelUnit)
+              height: width
+              radius: width / 2
+              x: (parent.width - width) / 2
+              y: parent.height - height / 2
+              color: Color.mSecondary
             }
           }
 
@@ -582,7 +835,7 @@ Item {
 
             NImageRounded {
               anchors.fill: parent
-              radius: width / 2
+              radius: avatarStage.avatarRadius
               imagePath: Settings.preprocessPath(root.avatarPath)
               fallbackIcon: "user"
               fallbackIconSize: Style.fontSizeXXXL
@@ -636,9 +889,10 @@ Item {
           Layout.preferredWidth: Math.round(54 * root.panelUnit)
           Layout.preferredHeight: Math.round(82 * root.panelUnit)
           radius: Style.radiusS
+          framed: false
           imagePath: root.resolvedProfileDanceGifPath
           animatedPlaying: root.musicActive
-          fallbackIcon: "gif"
+          fallbackIcon: ""
           opacity: root.musicActive ? 1 : 0.32
         }
       }
@@ -747,23 +1001,25 @@ Item {
           onTriggered: IdleInhibitorService.manualToggle()
           onSecondaryTriggered: root.toggleNativePanel("sessionMenuPanel")
         }
-      }
 
-      NButton {
-        Layout.fillWidth: true
-        text: root.tr("settings")
-        icon: "settings"
-        backgroundColor: Qt.alpha(Color.mPrimary, 0.12)
-        textColor: Color.mOnSurface
-        hoverColor: Color.mHover
-        textHoverColor: Color.mOnHover
-        horizontalAlignment: Qt.AlignLeft
-        onClicked: {
-          const panel = PanelService.getPanel("settingsPanel", pluginApi?.panelOpenScreen);
-          if (panel) {
-            panel.requestedTab = SettingsPanel.Tab.General;
-            panel.open();
+        ActionTile {
+          labelText: root.tr("settings")
+          detailText: root.tr("openPanel")
+          iconName: "settings"
+          onTriggered: {
+            const panel = PanelService.getPanel("settingsPanel", pluginApi?.panelOpenScreen);
+            if (panel) {
+              panel.requestedTab = SettingsPanel.Tab.General;
+              panel.open();
+            }
           }
+        }
+
+        ActionTile {
+          labelText: root.tr("wallpapers")
+          detailText: root.tr("openPanel")
+          iconName: "wallpaper-selector"
+          onTriggered: root.openWallpaperSelector()
         }
       }
     }
@@ -933,13 +1189,6 @@ Item {
           onTriggered: root.stopDashboardRecording()
         }
 
-        ToolkitButton {
-          Layout.columnSpan: 2
-          labelText: root.tr("wallpaperSelector")
-          iconName: "wallpaper-selector"
-          active: true
-          onTriggered: root.openWallpaperSelector()
-        }
       }
     }
   }
@@ -1004,9 +1253,22 @@ Item {
       anchors.margins: Style.marginL
       spacing: Style.marginM
 
-      HeaderRow {
-        title: root.tr("performance")
-        subtitle: root.tr("details")
+      RowLayout {
+        Layout.fillWidth: true
+        spacing: Style.marginM
+
+        NText {
+          Layout.fillWidth: true
+          text: root.tr("performance")
+          pointSize: Style.fontSizeL
+          font.weight: Style.fontWeightSemiBold
+          color: Color.mOnSurface
+          elide: Text.ElideRight
+        }
+
+        SubmoduleButton {
+          targetView: "performance"
+        }
       }
 
       RowLayout {
@@ -1087,6 +1349,273 @@ Item {
               valueText: root.formatBytes(SystemStatService.txSpeed)
             }
           }
+        }
+      }
+    }
+
+  }
+
+  component PerformanceDetailsCard: DashboardCard {
+    clip: true
+
+    ColumnLayout {
+      anchors.fill: parent
+      anchors.margins: Style.marginL
+      spacing: Style.marginM
+
+      RowLayout {
+        Layout.fillWidth: true
+        spacing: Style.marginM
+
+        NIconButton {
+          icon: "chevron-left"
+          baseSize: Math.round(30 * root.panelUnit)
+          tooltipText: root.tr("back")
+          onClicked: root.activeDetailView = ""
+        }
+
+        NText {
+          Layout.fillWidth: true
+          text: root.tr("performance")
+          pointSize: Style.fontSizeL
+          font.weight: Style.fontWeightSemiBold
+          color: Color.mOnSurface
+          elide: Text.ElideRight
+        }
+
+        NText {
+          text: root.tr("live")
+          pointSize: Style.fontSizeS
+          font.family: Settings.data.ui.fontFixed
+          color: Color.mPrimary
+        }
+      }
+
+      GridLayout {
+        Layout.fillWidth: true
+        columns: 2
+        columnSpacing: Style.marginM
+        rowSpacing: Style.marginM
+
+        DetailMetricTile {
+          Layout.fillWidth: true
+          titleText: root.tr("cpu")
+          valueText: root.percentText(SystemStatService.cpuUsage)
+          detailText: Math.round(SystemStatService.cpuTemp) + "°C · " + SystemStatService.cpuFreq
+          iconName: "cpu"
+          ratio: SystemStatService.cpuUsage / 100
+          fillColor: SystemStatService.cpuColor
+        }
+
+        DetailMetricTile {
+          Layout.fillWidth: true
+          titleText: root.tr("ram")
+          valueText: root.percentText(SystemStatService.memPercent)
+          detailText: root.formatGb(SystemStatService.memGb) + " / " + root.formatGb(SystemStatService.memTotalGb)
+          iconName: "device-desktop-analytics"
+          ratio: SystemStatService.memPercent / 100
+          fillColor: SystemStatService.memColor
+        }
+
+        DetailMetricTile {
+          Layout.fillWidth: true
+          titleText: root.tr("disk")
+          valueText: root.percentText(root.primaryDiskPercent())
+          detailText: root.diskLabel(Settings.data.controlCenter.diskPath || "/")
+          iconName: "database"
+          ratio: root.primaryDiskPercent() / 100
+          fillColor: SystemStatService.getDiskColor(Settings.data.controlCenter.diskPath || "/")
+        }
+
+        DetailMetricTile {
+          Layout.fillWidth: true
+          titleText: root.tr("gpu")
+          valueText: SystemStatService.gpuAvailable ? Math.round(SystemStatService.gpuTemp) + "°C" : "--"
+          detailText: SystemStatService.gpuAvailable ? (SystemStatService.gpuType || root.tr("enabled")) : root.tr("disabled")
+          iconName: "device-desktop"
+          ratio: SystemStatService.gpuAvailable ? Math.min(1, SystemStatService.gpuTemp / 100) : 0
+          fillColor: SystemStatService.gpuColor
+        }
+      }
+
+      DashboardCard {
+        Layout.fillWidth: true
+        Layout.preferredHeight: Math.round(148 * root.panelUnit)
+        color: Qt.alpha(Color.mSurface, 0.42)
+        radius: Style.radiusS
+
+        ColumnLayout {
+          anchors.fill: parent
+          anchors.margins: Style.marginM
+          spacing: Style.marginS
+
+          NText {
+            text: root.tr("usageHistory")
+            color: Color.mOnSurface
+            font.weight: Style.fontWeightSemiBold
+          }
+
+          RowLayout {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            spacing: Style.marginM
+
+            HistoryGraph {
+              Layout.fillWidth: true
+              Layout.fillHeight: true
+              titleText: root.tr("cpu")
+              valueText: root.percentText(SystemStatService.cpuUsage)
+              values: SystemStatService.cpuHistory
+              maxValue: 100
+              lineColor: SystemStatService.cpuColor
+            }
+
+            HistoryGraph {
+              Layout.fillWidth: true
+              Layout.fillHeight: true
+              titleText: root.tr("ram")
+              valueText: root.percentText(SystemStatService.memPercent)
+              values: SystemStatService.memHistory
+              maxValue: 100
+              lineColor: SystemStatService.memColor
+            }
+          }
+        }
+      }
+
+      DashboardCard {
+        Layout.fillWidth: true
+        Layout.preferredHeight: Math.round(120 * root.panelUnit)
+        color: Qt.alpha(Color.mSurface, 0.42)
+        radius: Style.radiusS
+
+        ColumnLayout {
+          anchors.fill: parent
+          anchors.margins: Style.marginM
+          spacing: Style.marginS
+
+          NText {
+            text: root.tr("networkTraffic")
+            color: Color.mOnSurface
+            font.weight: Style.fontWeightSemiBold
+          }
+
+          RowLayout {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            spacing: Style.marginM
+
+            TrafficTile {
+              Layout.fillWidth: true
+              iconName: "download"
+              titleText: root.tr("down")
+              valueText: root.formatBytes(SystemStatService.rxSpeed)
+            }
+
+            TrafficTile {
+              Layout.fillWidth: true
+              iconName: "upload"
+              titleText: root.tr("up")
+              valueText: root.formatBytes(SystemStatService.txSpeed)
+            }
+          }
+        }
+      }
+
+      DashboardCard {
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        color: Qt.alpha(Color.mSurface, 0.42)
+        radius: Style.radiusS
+
+        ColumnLayout {
+          anchors.fill: parent
+          anchors.margins: Style.marginM
+          spacing: Style.marginS
+
+          NText {
+            text: root.tr("resources")
+            color: Color.mOnSurface
+            font.weight: Style.fontWeightSemiBold
+          }
+
+          ResourceLine {
+            iconName: "cpu"
+            labelText: root.tr("cores")
+            valueText: String(SystemStatService.nproc || "--")
+          }
+
+          ResourceLine {
+            iconName: "activity"
+            labelText: root.tr("loadAverage")
+            valueText: SystemStatService.loadAvg1.toFixed(2) + " / " + SystemStatService.loadAvg5.toFixed(2) + " / " + SystemStatService.loadAvg15.toFixed(2)
+          }
+
+          ResourceLine {
+            iconName: "database"
+            labelText: root.tr("swap")
+            valueText: root.formatGb(SystemStatService.swapGb) + " / " + root.formatGb(SystemStatService.swapTotalGb)
+          }
+
+          ResourceLine {
+            iconName: "device-desktop"
+            labelText: root.tr("system")
+            valueText: HostService.osPretty || "Linux"
+          }
+        }
+      }
+    }
+  }
+
+  component DetailMetricTile: DashboardCard {
+    id: detailMetric
+
+    property string titleText: ""
+    property string valueText: ""
+    property string detailText: ""
+    property string iconName: ""
+    property real ratio: 0
+    property color fillColor: Color.mPrimary
+
+    Layout.preferredHeight: Math.round(86 * root.panelUnit)
+    color: Qt.alpha(Color.mSurface, 0.42)
+    radius: Style.radiusS
+
+    RowLayout {
+      anchors.fill: parent
+      anchors.margins: Style.marginM
+      spacing: Style.marginM
+
+      NCircleStat {
+        ratio: detailMetric.ratio
+        icon: detailMetric.iconName
+        fillColor: detailMetric.fillColor
+        contentScale: 0.68 * root.localScale
+      }
+
+      ColumnLayout {
+        Layout.fillWidth: true
+        spacing: Style.marginXXS
+
+        NText {
+          text: detailMetric.titleText
+          color: Color.mOnSurfaceVariant
+          pointSize: Style.fontSizeS
+        }
+
+        NText {
+          text: detailMetric.valueText
+          color: Color.mOnSurface
+          pointSize: Style.fontSizeXL
+          font.weight: Style.fontWeightSemiBold
+        }
+
+        NText {
+          Layout.fillWidth: true
+          text: detailMetric.detailText
+          color: Color.mOnSurfaceVariant
+          pointSize: Style.fontSizeXS
+          elide: Text.ElideRight
         }
       }
     }
@@ -1433,15 +1962,694 @@ Item {
     }
   }
 
+  component HistoryGraph: DashboardCard {
+    id: historyGraph
+
+    property string titleText: ""
+    property string valueText: ""
+    property var values: []
+    property real maxValue: 100
+    property color lineColor: Color.mPrimary
+
+    color: Qt.alpha(Color.mSurface, 0.32)
+    radius: Style.radiusS
+    clip: true
+
+    onValuesChanged: graphCanvas.requestPaint()
+    onLineColorChanged: graphCanvas.requestPaint()
+    onMaxValueChanged: graphCanvas.requestPaint()
+
+    function colorToRgba(c, alpha) {
+      return "rgba(" + Math.round(c.r * 255) + "," + Math.round(c.g * 255) + "," + Math.round(c.b * 255) + "," + alpha + ")";
+    }
+
+    ColumnLayout {
+      anchors.fill: parent
+      anchors.margins: Style.marginS
+      spacing: Style.marginXXS
+
+      RowLayout {
+        Layout.fillWidth: true
+        spacing: Style.marginS
+
+        NText {
+          Layout.fillWidth: true
+          text: historyGraph.titleText
+          color: Color.mOnSurfaceVariant
+          pointSize: Style.fontSizeXS
+          elide: Text.ElideRight
+        }
+
+        NText {
+          text: historyGraph.valueText
+          color: Color.mOnSurface
+          pointSize: Style.fontSizeXS
+          font.weight: Style.fontWeightSemiBold
+        }
+      }
+
+      Canvas {
+        id: graphCanvas
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        antialiasing: true
+
+        onPaint: {
+          const ctx = getContext("2d");
+          ctx.clearRect(0, 0, width, height);
+          if (width <= 0 || height <= 0)
+            return;
+
+          const vals = historyGraph.values || [];
+          const count = vals.length;
+          if (count < 2)
+            return;
+
+          ctx.strokeStyle = historyGraph.colorToRgba(Color.mOutline, 0.18);
+          ctx.lineWidth = 1;
+          for (let i = 1; i < 3; i++) {
+            const y = height * i / 3;
+            ctx.beginPath();
+            ctx.moveTo(0, y);
+            ctx.lineTo(width, y);
+            ctx.stroke();
+          }
+
+          const max = Math.max(1, historyGraph.maxValue);
+          ctx.strokeStyle = historyGraph.colorToRgba(historyGraph.lineColor, 1);
+          ctx.lineWidth = Math.max(1.5, 2 * root.panelUnit);
+          ctx.beginPath();
+          for (let i = 0; i < count; i++) {
+            const value = root.clamp(Number(vals[i] || 0) / max, 0, 1);
+            const x = count === 1 ? 0 : (width * i / (count - 1));
+            const y = height - (height * value);
+            if (i === 0)
+              ctx.moveTo(x, y);
+            else
+              ctx.lineTo(x, y);
+          }
+          ctx.stroke();
+        }
+      }
+    }
+  }
+
+  component ResourceLine: RowLayout {
+    property string iconName: ""
+    property string labelText: ""
+    property string valueText: ""
+
+    Layout.fillWidth: true
+    spacing: Style.marginS
+
+    NIcon {
+      icon: iconName
+      pointSize: Style.fontSizeM
+      color: Color.mPrimary
+    }
+
+    NText {
+      Layout.fillWidth: true
+      text: labelText
+      color: Color.mOnSurfaceVariant
+      pointSize: Style.fontSizeS
+      elide: Text.ElideRight
+    }
+
+    NText {
+      text: valueText
+      color: Color.mOnSurface
+      pointSize: Style.fontSizeS
+      font.family: Settings.data.ui.fontFixed
+      horizontalAlignment: Text.AlignRight
+    }
+  }
+
+  component AudioDetailsCard: DashboardCard {
+    clip: true
+
+    ColumnLayout {
+      anchors.fill: parent
+      anchors.margins: Style.marginL
+      spacing: Style.marginM
+
+      RowLayout {
+        Layout.fillWidth: true
+        spacing: Style.marginM
+
+        NIconButton {
+          icon: "chevron-left"
+          baseSize: Math.round(30 * root.panelUnit)
+          tooltipText: root.tr("back")
+          onClicked: root.activeDetailView = ""
+        }
+
+        NText {
+          Layout.fillWidth: true
+          text: root.tr("audio")
+          pointSize: Style.fontSizeL
+          font.weight: Style.fontWeightSemiBold
+          color: Color.mOnSurface
+          elide: Text.ElideRight
+        }
+
+        NText {
+          text: root.tr("live")
+          pointSize: Style.fontSizeS
+          font.family: Settings.data.ui.fontFixed
+          color: Color.mPrimary
+        }
+      }
+
+      DashboardCard {
+        Layout.fillWidth: true
+        Layout.preferredHeight: Math.round(150 * root.panelUnit)
+        color: Qt.alpha(Color.mSurface, 0.42)
+        radius: Style.radiusS
+
+        ColumnLayout {
+          anchors.fill: parent
+          anchors.margins: Style.marginM
+          spacing: Style.marginM
+
+          ControlSlider {
+            iconName: AudioService.muted ? "volume-off" : "volume"
+            labelText: root.tr("outputVolume")
+            valueText: Math.round(AudioService.volume * 100) + "%"
+            value: AudioService.volume
+            enabled: AudioService.sink !== null || AudioService.wpctlAvailable
+            onMoved: value => AudioService.setVolume(value)
+          }
+
+          ControlSlider {
+            iconName: AudioService.inputMuted ? "microphone-off" : "microphone"
+            labelText: root.tr("inputVolume")
+            valueText: Math.round(AudioService.inputVolume * 100) + "%"
+            value: AudioService.inputVolume
+            enabled: AudioService.hasInput || AudioService.wpctlAvailable
+            onMoved: value => AudioService.setInputVolume(value)
+          }
+        }
+      }
+
+      RowLayout {
+        Layout.fillWidth: true
+        spacing: Style.marginM
+
+        AudioDeviceTile {
+          Layout.fillWidth: true
+          titleText: root.tr("outputDevice")
+          valueText: root.nodeLabel(AudioService.sink)
+          iconName: AudioService.muted ? "volume-off" : "volume"
+          muted: AudioService.muted
+          onToggleMuted: AudioService.setOutputMuted(!AudioService.muted)
+        }
+
+        AudioDeviceTile {
+          Layout.fillWidth: true
+          titleText: root.tr("inputDevice")
+          valueText: root.nodeLabel(AudioService.source)
+          iconName: AudioService.inputMuted ? "microphone-off" : "microphone"
+          muted: AudioService.inputMuted
+          onToggleMuted: AudioService.setInputMuted(!AudioService.inputMuted)
+        }
+      }
+
+      DashboardCard {
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        color: Qt.alpha(Color.mSurface, 0.42)
+        radius: Style.radiusS
+
+        ColumnLayout {
+          anchors.fill: parent
+          anchors.margins: Style.marginM
+          spacing: Style.marginS
+
+          RowLayout {
+            Layout.fillWidth: true
+            spacing: Style.marginS
+
+            NText {
+              Layout.fillWidth: true
+              text: root.tr("applicationVolumes")
+              color: Color.mOnSurface
+              font.weight: Style.fontWeightSemiBold
+            }
+
+            NText {
+              text: AudioService.appStreams.length
+              color: Color.mOnSurfaceVariant
+              font.family: Settings.data.ui.fontFixed
+            }
+          }
+
+          NText {
+            visible: AudioService.appStreams.length === 0
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            text: root.tr("noApplications")
+            color: Color.mOnSurfaceVariant
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+          }
+
+          Flickable {
+            visible: AudioService.appStreams.length > 0
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            contentWidth: width
+            contentHeight: appStreamsColumn.implicitHeight
+            boundsBehavior: Flickable.StopAtBounds
+            clip: true
+
+            ColumnLayout {
+              id: appStreamsColumn
+              width: parent.width
+              spacing: Style.marginS
+
+              Repeater {
+                model: AudioService.appStreams
+
+                AppVolumeRow {
+                  Layout.fillWidth: true
+                  streamNode: modelData
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  component AudioDeviceTile: DashboardCard {
+    id: audioDeviceTile
+
+    property string titleText: ""
+    property string valueText: ""
+    property string iconName: ""
+    property bool muted: false
+    signal toggleMuted
+
+    Layout.preferredHeight: Math.round(76 * root.panelUnit)
+    color: Qt.alpha(Color.mSurface, 0.42)
+    radius: Style.radiusS
+
+    RowLayout {
+      anchors.fill: parent
+      anchors.margins: Style.marginM
+      spacing: Style.marginM
+
+      NIcon {
+        icon: audioDeviceTile.iconName
+        pointSize: Style.fontSizeXL
+        color: audioDeviceTile.muted ? Color.mError : Color.mPrimary
+      }
+
+      ColumnLayout {
+        Layout.fillWidth: true
+        spacing: Style.marginXXS
+
+        NText {
+          text: audioDeviceTile.titleText
+          color: Color.mOnSurfaceVariant
+          pointSize: Style.fontSizeS
+        }
+
+        NText {
+          Layout.fillWidth: true
+          text: audioDeviceTile.valueText
+          color: Color.mOnSurface
+          pointSize: Style.fontSizeS
+          font.weight: Style.fontWeightSemiBold
+          elide: Text.ElideRight
+        }
+      }
+
+      NIconButton {
+        icon: audioDeviceTile.muted ? "volume-off" : "volume"
+        baseSize: Math.round(30 * root.panelUnit)
+        onClicked: audioDeviceTile.toggleMuted()
+      }
+    }
+  }
+
+  component AppVolumeRow: DashboardCard {
+    id: appVolumeRow
+
+    property var streamNode: null
+    readonly property bool streamMuted: streamNode?.audio?.muted ?? false
+    readonly property real streamVolume: streamNode?.audio?.volume ?? 0
+
+    Layout.preferredHeight: Math.round(72 * root.panelUnit)
+    color: Qt.alpha(Color.mSurface, 0.34)
+    radius: Style.radiusS
+
+    ColumnLayout {
+      anchors.fill: parent
+      anchors.margins: Style.marginM
+      spacing: Style.marginS
+
+      RowLayout {
+        Layout.fillWidth: true
+        spacing: Style.marginS
+
+        NIcon {
+          icon: appVolumeRow.streamMuted ? "volume-off" : "volume"
+          pointSize: Style.fontSizeM
+          color: appVolumeRow.streamMuted ? Color.mError : Color.mPrimary
+        }
+
+        NText {
+          Layout.fillWidth: true
+          text: root.nodeLabel(appVolumeRow.streamNode)
+          color: Color.mOnSurface
+          font.weight: Style.fontWeightSemiBold
+          elide: Text.ElideRight
+        }
+
+        NText {
+          text: Math.round(appVolumeRow.streamVolume * 100) + "%"
+          color: Color.mOnSurfaceVariant
+          font.family: Settings.data.ui.fontFixed
+        }
+
+        NIconButton {
+          icon: appVolumeRow.streamMuted ? "volume-off" : "volume"
+          baseSize: Math.round(26 * root.panelUnit)
+          onClicked: AudioService.setPanelAppStreamMuted(appVolumeRow.streamNode, !appVolumeRow.streamMuted)
+        }
+      }
+
+      NSlider {
+        Layout.fillWidth: true
+        from: 0
+        to: AudioService.maxVolume
+        stepSize: 0.01
+        value: appVolumeRow.streamVolume
+        enabled: appVolumeRow.streamNode !== null && appVolumeRow.streamNode.audio !== undefined
+        onMoved: AudioService.setPanelAppStreamVolume(appVolumeRow.streamNode, value)
+      }
+    }
+  }
+
+  component MediaDetailsCard: DashboardCard {
+    clip: true
+
+    ColumnLayout {
+      anchors.fill: parent
+      anchors.margins: Style.marginL
+      spacing: Style.marginM
+
+      RowLayout {
+        Layout.fillWidth: true
+        spacing: Style.marginM
+
+        NIconButton {
+          icon: "chevron-left"
+          baseSize: Math.round(30 * root.panelUnit)
+          tooltipText: root.tr("back")
+          onClicked: root.activeDetailView = ""
+        }
+
+        NText {
+          Layout.fillWidth: true
+          text: root.tr("media")
+          pointSize: Style.fontSizeL
+          font.weight: Style.fontWeightSemiBold
+          color: Color.mOnSurface
+          elide: Text.ElideRight
+        }
+
+        NText {
+          text: MediaService.isPlaying ? root.tr("playing") : root.tr("idle")
+          pointSize: Style.fontSizeS
+          font.family: Settings.data.ui.fontFixed
+          color: MediaService.isPlaying ? Color.mPrimary : Color.mOnSurfaceVariant
+        }
+      }
+
+      DashboardCard {
+        Layout.fillWidth: true
+        Layout.preferredHeight: Math.round(178 * root.panelUnit)
+        color: Qt.alpha(Color.mSurface, 0.42)
+        radius: Style.radiusS
+        clip: true
+
+        MusicVisualizer {
+          anchors.fill: parent
+          anchors.margins: Math.round(4 * root.panelUnit)
+          effect: root.mediaVisualizerEffect
+          active: root.musicActive
+          clipRadius: Math.max(0, Style.radiusS - Math.round(4 * root.panelUnit))
+        }
+
+        RowLayout {
+          anchors.fill: parent
+          anchors.margins: Style.marginM
+          spacing: Style.marginM
+
+          NImageRounded {
+            Layout.preferredWidth: Math.round(132 * root.panelUnit)
+            Layout.preferredHeight: Math.round(132 * root.panelUnit)
+            radius: Style.radiusS
+            imagePath: MediaService.trackArtUrl
+            fallbackIcon: "music"
+            fallbackIconSize: Style.fontSizeXXXL
+            borderColor: Qt.alpha(Color.mOutline, 0.18)
+            borderWidth: Style.borderS
+          }
+
+          ColumnLayout {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            spacing: Style.marginS
+
+            NText {
+              Layout.fillWidth: true
+              text: MediaService.trackTitle || root.tr("nothingPlaying")
+              color: Color.mOnSurface
+              pointSize: Style.fontSizeXL
+              font.weight: Style.fontWeightSemiBold
+              elide: Text.ElideRight
+            }
+
+            NText {
+              Layout.fillWidth: true
+              text: MediaService.trackArtist || MediaService.playerIdentity || ""
+              color: Color.mOnSurfaceVariant
+              pointSize: Style.fontSizeS
+              elide: Text.ElideRight
+            }
+
+            NText {
+              Layout.fillWidth: true
+              visible: MediaService.trackAlbum !== ""
+              text: MediaService.trackAlbum
+              color: Qt.alpha(Color.mOnSurfaceVariant, 0.78)
+              pointSize: Style.fontSizeXS
+              elide: Text.ElideRight
+            }
+
+            Item {
+              Layout.fillHeight: true
+            }
+
+            RowLayout {
+              Layout.fillWidth: true
+              spacing: Style.marginS
+
+              NIconButton {
+                icon: "player-track-prev"
+                baseSize: Math.round(34 * root.panelUnit)
+                enabled: MediaService.canGoPrevious
+                onClicked: MediaService.previous()
+              }
+
+              NIconButton {
+                icon: MediaService.isPlaying ? "player-pause" : "player-play"
+                baseSize: Math.round(42 * root.panelUnit)
+                enabled: MediaService.currentPlayer !== null
+                onClicked: MediaService.playPause()
+              }
+
+              NIconButton {
+                icon: "player-track-next"
+                baseSize: Math.round(34 * root.panelUnit)
+                enabled: MediaService.canGoNext
+                onClicked: MediaService.next()
+              }
+            }
+          }
+        }
+      }
+
+      DashboardCard {
+        Layout.fillWidth: true
+        Layout.preferredHeight: Math.round(84 * root.panelUnit)
+        color: Qt.alpha(Color.mSurface, 0.42)
+        radius: Style.radiusS
+
+        ColumnLayout {
+          anchors.fill: parent
+          anchors.margins: Style.marginM
+          spacing: Style.marginXS
+
+          NSlider {
+            Layout.fillWidth: true
+            from: 0
+            to: 1
+            stepSize: 0
+            snapAlways: false
+            enabled: MediaService.trackLength > 0 && MediaService.canSeek
+            value: root.mediaProgressRatio()
+            onMoved: MediaService.seekByRatio(value)
+          }
+
+          RowLayout {
+            Layout.fillWidth: true
+
+            NText {
+              text: MediaService.positionString || "0:00"
+              color: Color.mOnSurfaceVariant
+              pointSize: Style.fontSizeXS
+              font.family: Settings.data.ui.fontFixed
+            }
+
+            Item {
+              Layout.fillWidth: true
+            }
+
+            NText {
+              text: MediaService.lengthString || "0:00"
+              color: Color.mOnSurfaceVariant
+              pointSize: Style.fontSizeXS
+              font.family: Settings.data.ui.fontFixed
+            }
+          }
+        }
+      }
+
+      DashboardCard {
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        color: Qt.alpha(Color.mSurface, 0.42)
+        radius: Style.radiusS
+
+        ColumnLayout {
+          anchors.fill: parent
+          anchors.margins: Style.marginM
+          spacing: Style.marginS
+
+          NText {
+            text: root.tr("players")
+            color: Color.mOnSurface
+            font.weight: Style.fontWeightSemiBold
+          }
+
+          Flickable {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            contentWidth: width
+            contentHeight: playersColumn.implicitHeight
+            boundsBehavior: Flickable.StopAtBounds
+            clip: true
+
+            ColumnLayout {
+              id: playersColumn
+              width: parent.width
+              spacing: Style.marginS
+
+              Repeater {
+                model: MediaService.getAvailablePlayers()
+
+                PlayerRow {
+                  Layout.fillWidth: true
+                  playerData: modelData
+                  playerIndex: index
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  component PlayerRow: DashboardCard {
+    id: playerRow
+
+    property var playerData: null
+    property int playerIndex: 0
+    readonly property bool selected: playerIndex === MediaService.selectedPlayerIndex
+
+    Layout.preferredHeight: Math.round(52 * root.panelUnit)
+    color: selected ? Qt.alpha(Color.mPrimary, 0.14) : Qt.alpha(Color.mSurface, 0.32)
+    radius: Style.radiusS
+    border.color: selected ? Qt.alpha(Color.mPrimary, 0.38) : "transparent"
+
+    RowLayout {
+      anchors.fill: parent
+      anchors.margins: Style.marginM
+      spacing: Style.marginS
+
+      NIcon {
+        icon: selected ? "circle-filled" : "music"
+        pointSize: Style.fontSizeM
+        color: selected ? Color.mPrimary : Color.mOnSurfaceVariant
+      }
+
+      ColumnLayout {
+        Layout.fillWidth: true
+        spacing: 0
+
+        NText {
+          Layout.fillWidth: true
+          text: root.playerLabel(playerRow.playerData)
+          color: Color.mOnSurface
+          font.weight: Style.fontWeightSemiBold
+          elide: Text.ElideRight
+        }
+
+        NText {
+          Layout.fillWidth: true
+          text: (playerRow.playerData?.trackTitle || root.tr("nothingPlaying"))
+          color: Color.mOnSurfaceVariant
+          pointSize: Style.fontSizeXS
+          elide: Text.ElideRight
+        }
+      }
+    }
+
+    TapHandler {
+      onTapped: MediaService.switchToPlayer(playerRow.playerIndex)
+    }
+  }
+
   component SystemControlsCard: DashboardCard {
     ColumnLayout {
       anchors.fill: parent
       anchors.margins: Style.marginL
       spacing: Style.marginL
 
-      HeaderRow {
-        title: root.tr("system")
-        subtitle: ""
+      RowLayout {
+        Layout.fillWidth: true
+        spacing: Style.marginM
+
+        NText {
+          Layout.fillWidth: true
+          text: root.tr("system")
+          pointSize: Style.fontSizeL
+          font.weight: Style.fontWeightSemiBold
+          color: Color.mOnSurface
+          elide: Text.ElideRight
+        }
+
+        SubmoduleButton {
+          targetView: "audio"
+          tooltipText: root.tr("audioDetails")
+        }
       }
 
       ControlSlider {
@@ -1474,6 +2682,11 @@ Item {
       Item {
         Layout.fillHeight: true
       }
+    }
+
+    TapHandler {
+      acceptedButtons: Qt.RightButton
+      onTapped: root.activeDetailView = "audio"
     }
   }
 
@@ -1555,6 +2768,11 @@ Item {
           enabled: NotificationService.historyModel.count > 0
           onClicked: NotificationService.clearHistory()
         }
+
+        SubmoduleButton {
+          targetView: "notifications"
+          tooltipText: root.tr("details")
+        }
       }
 
       NText {
@@ -1586,6 +2804,211 @@ Item {
             NotificationRow {
               Layout.fillWidth: true
               notificationData: NotificationService.historyModel.get(index)
+            }
+          }
+        }
+      }
+    }
+  }
+
+  component NotificationsDetailsCard: DashboardCard {
+    clip: true
+
+    ColumnLayout {
+      anchors.fill: parent
+      anchors.margins: Style.marginL
+      spacing: Style.marginM
+
+      RowLayout {
+        Layout.fillWidth: true
+        spacing: Style.marginM
+
+        NIconButton {
+          icon: "chevron-left"
+          baseSize: Math.round(30 * root.panelUnit)
+          tooltipText: root.tr("back")
+          onClicked: root.activeDetailView = ""
+        }
+
+        NText {
+          Layout.fillWidth: true
+          text: root.tr("notifications")
+          pointSize: Style.fontSizeL
+          font.weight: Style.fontWeightSemiBold
+          color: Color.mOnSurface
+          elide: Text.ElideRight
+        }
+
+        NText {
+          text: NotificationService.historyModel.count
+          pointSize: Style.fontSizeS
+          font.family: Settings.data.ui.fontFixed
+          color: NotificationService.historyModel.count > 0 ? Color.mPrimary : Color.mOnSurfaceVariant
+        }
+      }
+
+      RowLayout {
+        Layout.fillWidth: true
+        spacing: Style.marginM
+
+        DashboardCard {
+          Layout.fillWidth: true
+          Layout.preferredHeight: Math.round(72 * root.panelUnit)
+          color: Qt.alpha(Color.mSurface, 0.42)
+          radius: Style.radiusS
+
+          RowLayout {
+            anchors.fill: parent
+            anchors.margins: Style.marginM
+            spacing: Style.marginM
+
+            Item {
+              Layout.preferredWidth: Math.round(24 * root.panelUnit)
+              Layout.fillHeight: true
+
+              NIcon {
+                anchors.centerIn: parent
+                icon: NotificationService.doNotDisturb ? "bell-off" : "bell"
+                pointSize: Style.fontSizeL
+                color: NotificationService.doNotDisturb ? Color.mError : Color.mPrimary
+              }
+            }
+
+            ColumnLayout {
+              Layout.fillWidth: true
+              Layout.alignment: Qt.AlignVCenter
+              spacing: Style.marginXXS
+
+              NText {
+                Layout.fillWidth: true
+                text: root.tr("dnd")
+                color: Color.mOnSurface
+                font.weight: Style.fontWeightSemiBold
+                elide: Text.ElideRight
+              }
+
+              NText {
+                text: NotificationService.doNotDisturb ? root.tr("enabled") : root.tr("disabled")
+                color: Color.mOnSurfaceVariant
+                pointSize: Style.fontSizeXS
+              }
+            }
+
+            NIconButton {
+              icon: NotificationService.doNotDisturb ? "toggle-right" : "toggle-left"
+              baseSize: Math.round(30 * root.panelUnit)
+              onClicked: NotificationService.doNotDisturb = !NotificationService.doNotDisturb
+            }
+          }
+        }
+
+        DashboardCard {
+          Layout.fillWidth: true
+          Layout.preferredHeight: Math.round(72 * root.panelUnit)
+          color: Qt.alpha(Color.mSurface, 0.42)
+          radius: Style.radiusS
+
+          RowLayout {
+            anchors.fill: parent
+            anchors.margins: Style.marginM
+            spacing: Style.marginM
+
+            NIcon {
+              icon: "trash"
+              pointSize: Style.fontSizeXL
+              color: NotificationService.historyModel.count > 0 ? Color.mPrimary : Color.mOnSurfaceVariant
+            }
+
+            ColumnLayout {
+              Layout.fillWidth: true
+              spacing: Style.marginXXS
+
+              NText {
+                text: root.tr("clear")
+                color: Color.mOnSurface
+                font.weight: Style.fontWeightSemiBold
+                elide: Text.ElideRight
+              }
+
+              NText {
+                text: root.tr("openHistory")
+                color: Color.mOnSurfaceVariant
+                pointSize: Style.fontSizeXS
+              }
+            }
+
+            NIconButton {
+              icon: "x"
+              baseSize: Math.round(30 * root.panelUnit)
+              enabled: NotificationService.historyModel.count > 0
+              onClicked: NotificationService.clearHistory()
+            }
+          }
+        }
+      }
+
+      DashboardCard {
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        color: Qt.alpha(Color.mSurface, 0.42)
+        radius: Style.radiusS
+
+        ColumnLayout {
+          anchors.fill: parent
+          anchors.margins: Style.marginM
+          spacing: Style.marginS
+
+          RowLayout {
+            Layout.fillWidth: true
+            spacing: Style.marginS
+
+            NText {
+              Layout.fillWidth: true
+              text: root.tr("openHistory")
+              color: Color.mOnSurface
+              font.weight: Style.fontWeightSemiBold
+              elide: Text.ElideRight
+            }
+
+            NText {
+              text: NotificationService.historyModel.count
+              color: Color.mOnSurfaceVariant
+              font.family: Settings.data.ui.fontFixed
+            }
+          }
+
+          NText {
+            visible: NotificationService.historyModel.count === 0
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            text: root.tr("noNotifications")
+            color: Color.mOnSurfaceVariant
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+          }
+
+          Flickable {
+            visible: NotificationService.historyModel.count > 0
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            contentWidth: width
+            contentHeight: notificationDetailsColumn.implicitHeight
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+
+            ColumnLayout {
+              id: notificationDetailsColumn
+              width: parent.width
+              spacing: Style.marginS
+
+              Repeater {
+                model: NotificationService.historyModel.count
+
+                NotificationRow {
+                  Layout.fillWidth: true
+                  notificationData: NotificationService.historyModel.get(index)
+                }
+              }
             }
           }
         }
@@ -1774,6 +3197,7 @@ Item {
 
     Rectangle {
       anchors.fill: parent
+      radius: mediaCard.radius
       color: Color.mPrimary
       opacity: root.musicActive ? 0.04 : 0
       Behavior on opacity {
@@ -1786,6 +3210,7 @@ Item {
       anchors.margins: Math.round(4 * root.panelUnit)
       effect: root.mediaVisualizerEffect
       active: root.musicActive
+      clipRadius: Math.max(0, mediaCard.radius - Math.round(4 * root.panelUnit))
     }
 
     ColumnLayout {
@@ -1872,6 +3297,11 @@ Item {
             baseSize: Math.round(30 * root.panelUnit)
             enabled: MediaService.canGoNext
             onClicked: MediaService.next()
+          }
+
+          SubmoduleButton {
+            targetView: "media"
+            tooltipText: root.tr("details")
           }
         }
       }
@@ -1982,6 +3412,7 @@ Item {
     property bool active: false
     property var values: SpectrumService.values
     property real phase: 0
+    property real clipRadius: 0
 
     visible: effect !== "none"
     opacity: active ? 1 : 0.24
@@ -2048,6 +3479,14 @@ Item {
         ctx.clearRect(0, 0, width, height);
         if (visualizer.effect === "none" || width <= 0 || height <= 0)
           return;
+
+        ctx.save();
+        try {
+        if (visualizer.clipRadius > 0) {
+          ctx.beginPath();
+          visualizer.roundedRect(ctx, 0, 0, width, height, visualizer.clipRadius);
+          ctx.clip();
+        }
 
         const t = visualizer.phase;
         const avg = visualizer.average();
@@ -2333,6 +3772,9 @@ Item {
             }
             return;
         }
+        } finally {
+          ctx.restore();
+        }
       }
     }
   }
@@ -2345,6 +3787,7 @@ Item {
     property string fallbackIcon: ""
     property real fallbackIconSize: Style.fontSizeXXL
     property bool animatedPlaying: true
+    property bool framed: true
     property int imageFillMode: Image.PreserveAspectCrop
 
     readonly property bool isAnimated: imagePath.toLowerCase().endsWith(".gif")
@@ -2355,8 +3798,8 @@ Item {
     Rectangle {
       anchors.fill: parent
       radius: reactiveImage.radius
-      color: Qt.alpha(Color.mSurface, 0.28)
-      border.width: Style.borderS
+      color: (reactiveImage.framed || reactiveImage.showFallback) ? Qt.alpha(Color.mSurface, 0.28) : "transparent"
+      border.width: (reactiveImage.framed || reactiveImage.showFallback) ? Style.borderS : 0
       border.color: Qt.alpha(Color.mOutline, 0.18)
 
       Loader {
@@ -2431,6 +3874,316 @@ Item {
     }
   }
 
+  component WeatherDetailsCard: DashboardCard {
+    clip: true
+
+    readonly property bool weatherReady: Settings.data.location.weatherEnabled && LocationService.data.weather !== null
+    readonly property var weatherData: weatherReady ? LocationService.data.weather : null
+    readonly property var currentWeather: weatherReady ? weatherData.current_weather : null
+    readonly property var currentDetails: weatherReady ? weatherData.current : null
+    readonly property var dailyWeather: weatherReady ? weatherData.daily : null
+
+    ColumnLayout {
+      anchors.fill: parent
+      anchors.margins: Style.marginL
+      spacing: Style.marginM
+
+      RowLayout {
+        Layout.fillWidth: true
+        spacing: Style.marginM
+
+        NIconButton {
+          icon: "chevron-left"
+          baseSize: Math.round(30 * root.panelUnit)
+          tooltipText: root.tr("back")
+          onClicked: root.activeDetailView = ""
+        }
+
+        NText {
+          Layout.fillWidth: true
+          text: root.tr("weather")
+          pointSize: Style.fontSizeL
+          font.weight: Style.fontWeightSemiBold
+          color: Color.mOnSurface
+          elide: Text.ElideRight
+        }
+
+        NText {
+          text: weatherReady ? root.tr("live") : root.tr("idle")
+          pointSize: Style.fontSizeS
+          font.family: Settings.data.ui.fontFixed
+          color: weatherReady ? Color.mPrimary : Color.mOnSurfaceVariant
+        }
+      }
+
+      WeatherCard {
+        Layout.fillWidth: true
+        Layout.preferredHeight: Math.round(218 * root.panelUnit)
+        forecastDays: 5
+        showLocation: true
+        radius: Style.radiusS
+        color: Qt.alpha(Color.mSurface, 0.42)
+        border.color: "transparent"
+      }
+
+      NText {
+        visible: !weatherReady
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        text: root.tr("noWeather")
+        color: Color.mOnSurfaceVariant
+        horizontalAlignment: Text.AlignHCenter
+        verticalAlignment: Text.AlignVCenter
+      }
+
+      GridLayout {
+        visible: weatherReady
+        Layout.fillWidth: true
+        columns: 2
+        columnSpacing: Style.marginM
+        rowSpacing: Style.marginM
+
+        WeatherInfoTile {
+          Layout.fillWidth: true
+          iconName: "temperature"
+          titleText: root.tr("temperature")
+          valueText: root.weatherTemperature(currentWeather?.temperature)
+        }
+
+        WeatherInfoTile {
+          Layout.fillWidth: true
+          iconName: "wind"
+          titleText: root.tr("wind")
+          valueText: Math.round(Number(currentWeather?.windspeed || 0)) + " km/h"
+        }
+
+        WeatherInfoTile {
+          Layout.fillWidth: true
+          iconName: "droplet"
+          titleText: root.tr("humidity")
+          valueText: currentDetails?.relativehumidity_2m !== undefined ? Math.round(Number(currentDetails.relativehumidity_2m)) + "%" : "--"
+        }
+
+        WeatherInfoTile {
+          Layout.fillWidth: true
+          iconName: "clock"
+          titleText: root.tr("timezone")
+          valueText: weatherData?.timezone_abbreviation || "--"
+        }
+
+        WeatherInfoTile {
+          Layout.fillWidth: true
+          iconName: "sunrise"
+          titleText: root.tr("sunrise")
+          valueText: root.weatherTimeLabel(dailyWeather?.sunrise?.[0])
+        }
+
+        WeatherInfoTile {
+          Layout.fillWidth: true
+          iconName: "sunset"
+          titleText: root.tr("sunset")
+          valueText: root.weatherTimeLabel(dailyWeather?.sunset?.[0])
+        }
+      }
+
+      DashboardCard {
+        visible: weatherReady
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        color: Qt.alpha(Color.mSurface, 0.42)
+        radius: Style.radiusS
+
+        ColumnLayout {
+          anchors.fill: parent
+          anchors.margins: Style.marginM
+          spacing: Style.marginS
+
+          NText {
+            text: root.tr("forecast")
+            color: Color.mOnSurface
+            font.weight: Style.fontWeightSemiBold
+          }
+
+          Flickable {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            contentWidth: width
+            contentHeight: forecastColumn.implicitHeight
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+
+            ColumnLayout {
+              id: forecastColumn
+              width: parent.width
+              spacing: Style.marginS
+
+              Repeater {
+                model: dailyWeather?.time ? Math.min(7, dailyWeather.time.length) : 0
+
+                WeatherForecastRow {
+                  Layout.fillWidth: true
+                  dayIndex: index
+                  dailyData: dailyWeather
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  component WeatherInfoTile: DashboardCard {
+    id: weatherInfoTile
+
+    property string iconName: ""
+    property string titleText: ""
+    property string valueText: ""
+
+    Layout.preferredHeight: Math.round(62 * root.panelUnit)
+    color: Qt.alpha(Color.mSurface, 0.42)
+    radius: Style.radiusS
+
+    RowLayout {
+      anchors.fill: parent
+      anchors.margins: Style.marginM
+      spacing: Style.marginS
+
+      NIcon {
+        icon: weatherInfoTile.iconName
+        pointSize: Style.fontSizeL
+        color: Color.mPrimary
+      }
+
+      ColumnLayout {
+        Layout.fillWidth: true
+        spacing: 0
+
+        NText {
+          Layout.fillWidth: true
+          text: weatherInfoTile.titleText
+          color: Color.mOnSurfaceVariant
+          pointSize: Style.fontSizeXS
+          elide: Text.ElideRight
+        }
+
+        NText {
+          Layout.fillWidth: true
+          text: weatherInfoTile.valueText
+          color: Color.mOnSurface
+          font.weight: Style.fontWeightSemiBold
+          elide: Text.ElideRight
+        }
+      }
+    }
+  }
+
+  component WeatherForecastRow: DashboardCard {
+    id: forecastRow
+
+    property int dayIndex: 0
+    property var dailyData: null
+
+    Layout.preferredHeight: Math.round(54 * root.panelUnit)
+    color: Qt.alpha(Color.mSurface, 0.32)
+    radius: Style.radiusS
+
+    RowLayout {
+      anchors.fill: parent
+      anchors.margins: Style.marginM
+      spacing: Style.marginM
+
+      NText {
+        Layout.preferredWidth: Math.round(48 * root.panelUnit)
+        text: root.weatherDayLabel(forecastRow.dailyData?.time?.[forecastRow.dayIndex])
+        color: Color.mOnSurface
+        font.weight: Style.fontWeightSemiBold
+      }
+
+      NIcon {
+        icon: LocationService.weatherSymbolFromCode(forecastRow.dailyData?.weathercode?.[forecastRow.dayIndex] || 0)
+        pointSize: Style.fontSizeXL
+        color: Color.mPrimary
+      }
+
+      Item {
+        Layout.fillWidth: true
+      }
+
+      NText {
+        text: root.weatherTemperature(forecastRow.dailyData?.temperature_2m_max?.[forecastRow.dayIndex])
+        color: Color.mOnSurface
+        font.weight: Style.fontWeightSemiBold
+      }
+
+      NText {
+        text: root.weatherTemperature(forecastRow.dailyData?.temperature_2m_min?.[forecastRow.dayIndex])
+        color: Color.mOnSurfaceVariant
+      }
+    }
+  }
+
+  component CalendarDetailsCard: DashboardCard {
+    clip: true
+
+    ColumnLayout {
+      anchors.fill: parent
+      anchors.margins: Style.marginL
+      spacing: Style.marginM
+
+      RowLayout {
+        Layout.fillWidth: true
+        spacing: Style.marginM
+
+        NIconButton {
+          icon: "chevron-left"
+          baseSize: Math.round(30 * root.panelUnit)
+          tooltipText: root.tr("back")
+          onClicked: root.activeDetailView = ""
+        }
+
+        NText {
+          Layout.fillWidth: true
+          text: root.tr("calendar")
+          pointSize: Style.fontSizeL
+          font.weight: Style.fontWeightSemiBold
+          color: Color.mOnSurface
+          elide: Text.ElideRight
+        }
+
+        NText {
+          text: I18n.locale.toString(Time.now, "ddd, dd")
+          pointSize: Style.fontSizeS
+          font.family: Settings.data.ui.fontFixed
+          color: Color.mPrimary
+        }
+      }
+
+      Flickable {
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        contentWidth: width
+        contentHeight: calendarDetailsColumn.implicitHeight
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+
+        ColumnLayout {
+          id: calendarDetailsColumn
+          width: parent.width
+          spacing: Style.marginM
+
+          CalendarHeaderCard {
+            Layout.fillWidth: true
+          }
+
+          CalendarMonthCard {
+            Layout.fillWidth: true
+          }
+        }
+      }
+    }
+  }
+
   component CalendarShell: DashboardCard {
     id: calendarShell
 
@@ -2454,9 +4207,22 @@ Item {
           color: Qt.alpha(Color.mSurface, 0.42)
           border.color: "transparent"
         }
+
+        SubmoduleButton {
+          anchors.top: parent.top
+          anchors.right: parent.right
+          anchors.topMargin: Style.marginM
+          anchors.rightMargin: Style.marginM
+          targetView: "weather"
+          tooltipText: root.tr("details")
+        }
       }
 
-      CompactCalendarPage {}
+      Item {
+        CompactCalendarPage {
+          anchors.fill: parent
+        }
+      }
     }
 
     WheelHandler {
@@ -2578,6 +4344,11 @@ Item {
           icon: "chevron-right"
           baseSize: Math.round(28 * root.panelUnit)
           onClicked: compactCalendar.navigate(1)
+        }
+
+        SubmoduleButton {
+          targetView: "calendar"
+          tooltipText: root.tr("details")
         }
       }
 
