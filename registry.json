@@ -19,6 +19,24 @@
         "Hyprland"
       ],
       "lastUpdated": "2026-05-26T22:33:48-03:00"
+    },
+    {
+      "id": "folder-color-sync",
+      "name": "Folder Color Sync",
+      "version": "0.1.0",
+      "official": false,
+      "author": "Raell",
+      "description": "Synchronizes GTK folder icon colors with the active Noctalia palette.",
+      "repository": "https://github.com/raellx22/raell-noctalia-plugins",
+      "minNoctaliaVersion": "4.4.0",
+      "license": "MIT",
+      "tags": [
+        "Theming",
+        "GTK",
+        "Icons",
+        "Utility"
+      ],
+      "lastUpdated": "2026-06-02T15:28:00-03:00"
     }
   ]
 }

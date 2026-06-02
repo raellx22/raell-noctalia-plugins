@@ -1,0 +1,261 @@
+{
+  "packs": {
+    "papirus": {
+      "displayName": "Papirus",
+      "description": "Best supported target. Uses installed Papirus folder variants and creates a local Noctalia-derived theme.",
+      "type": "prefix-folder-svg",
+      "detectThemes": [
+        "Papirus",
+        "Papirus-Dark",
+        "Papirus-Light",
+        "Papirus-Colors",
+        "Papirus-Colors-Dark",
+        "ePapirus",
+        "ePapirus-Dark"
+      ],
+      "preferredThemes": [
+        "Papirus",
+        "Papirus-Dark",
+        "Papirus-Light",
+        "Papirus-Colors",
+        "Papirus-Colors-Dark",
+        "ePapirus",
+        "ePapirus-Dark"
+      ],
+      "folderColors": {
+        "adwaita": "#7d9ac8",
+        "black": "#303030",
+        "blue": "#5294e2",
+        "bluegrey": "#607d8b",
+        "breeze": "#57a9fb",
+        "brown": "#8d6e63",
+        "carmine": "#960018",
+        "cyan": "#00acc1",
+        "darkcyan": "#008b8b",
+        "deeporange": "#ff7043",
+        "green": "#4caf50",
+        "grey": "#757575",
+        "indigo": "#5c6bc0",
+        "magenta": "#d33682",
+        "nordic": "#81a1c1",
+        "orange": "#f57c00",
+        "palebrown": "#bcaaa4",
+        "paleorange": "#ffcc80",
+        "pink": "#ec407a",
+        "red": "#e53935",
+        "teal": "#009688",
+        "violet": "#7e57c2",
+        "white": "#f5f5f5",
+        "yaru": "#e95420",
+        "yellow": "#fbc02d"
+      },
+      "install": {
+        "debian": "sudo apt install papirus-icon-theme",
+        "arch": "sudo pacman -S papirus-icon-theme",
+        "fedora": "sudo dnf install papirus-icon-theme",
+        "upstream": "https://github.com/PapirusDevelopmentTeam/papirus-icon-theme"
+      }
+    },
+    "tela": {
+      "displayName": "Tela",
+      "description": "Uses installed Tela color variants and applies the nearest matching GTK icon theme.",
+      "type": "theme-variant",
+      "detectThemes": [
+        "Tela",
+        "Tela-light",
+        "Tela-dark",
+        "Tela-black",
+        "Tela-black-light",
+        "Tela-black-dark",
+        "Tela-blue",
+        "Tela-blue-light",
+        "Tela-blue-dark",
+        "Tela-brown",
+        "Tela-brown-light",
+        "Tela-brown-dark",
+        "Tela-green",
+        "Tela-green-light",
+        "Tela-green-dark",
+        "Tela-grey",
+        "Tela-grey-light",
+        "Tela-grey-dark",
+        "Tela-orange",
+        "Tela-orange-light",
+        "Tela-orange-dark",
+        "Tela-pink",
+        "Tela-pink-light",
+        "Tela-pink-dark",
+        "Tela-purple",
+        "Tela-purple-light",
+        "Tela-purple-dark",
+        "Tela-red",
+        "Tela-red-light",
+        "Tela-red-dark",
+        "Tela-yellow",
+        "Tela-yellow-light",
+        "Tela-yellow-dark",
+        "Tela-manjaro",
+        "Tela-manjaro-light",
+        "Tela-manjaro-dark",
+        "Tela-ubuntu",
+        "Tela-ubuntu-light",
+        "Tela-ubuntu-dark",
+        "Tela-dracula",
+        "Tela-dracula-light",
+        "Tela-dracula-dark",
+        "Tela-nord",
+        "Tela-nord-light",
+        "Tela-nord-dark"
+      ],
+      "themeVariants": {
+        "standard": "Tela",
+        "black": "Tela-black",
+        "blue": "Tela-blue",
+        "brown": "Tela-brown",
+        "green": "Tela-green",
+        "grey": "Tela-grey",
+        "orange": "Tela-orange",
+        "pink": "Tela-pink",
+        "purple": "Tela-purple",
+        "red": "Tela-red",
+        "yellow": "Tela-yellow",
+        "manjaro": "Tela-manjaro",
+        "ubuntu": "Tela-ubuntu",
+        "dracula": "Tela-dracula",
+        "nord": "Tela-nord"
+      },
+      "modeSuffixes": {
+        "default": "",
+        "dark": "-dark",
+        "light": "-light"
+      },
+      "folderColors": {
+        "standard": "#5294e2",
+        "black": "#303030",
+        "blue": "#5677fc",
+        "brown": "#795548",
+        "green": "#66bb6a",
+        "grey": "#bdbdbd",
+        "orange": "#ff9800",
+        "pink": "#f06292",
+        "purple": "#7e57c2",
+        "red": "#ef5350",
+        "yellow": "#ffca28",
+        "manjaro": "#16a085",
+        "ubuntu": "#fb8441",
+        "dracula": "#44475a",
+        "nord": "#4d576a"
+      },
+      "install": {
+        "debian": "git clone https://github.com/vinceliuice/Tela-icon-theme && cd Tela-icon-theme && ./install.sh -a",
+        "arch": "yay -S tela-icon-theme",
+        "fedora": "git clone https://github.com/vinceliuice/Tela-icon-theme && cd Tela-icon-theme && ./install.sh -a",
+        "upstream": "https://github.com/vinceliuice/Tela-icon-theme"
+      }
+    },
+    "colloid": {
+      "displayName": "Colloid",
+      "description": "Uses installed Colloid color variants and applies the nearest matching GTK icon theme.",
+      "type": "theme-variant",
+      "detectThemes": [
+        "Colloid",
+        "Colloid-Light",
+        "Colloid-Dark",
+        "Colloid-Purple",
+        "Colloid-Purple-Light",
+        "Colloid-Purple-Dark",
+        "Colloid-Pink",
+        "Colloid-Pink-Light",
+        "Colloid-Pink-Dark",
+        "Colloid-Red",
+        "Colloid-Red-Light",
+        "Colloid-Red-Dark",
+        "Colloid-Orange",
+        "Colloid-Orange-Light",
+        "Colloid-Orange-Dark",
+        "Colloid-Yellow",
+        "Colloid-Yellow-Light",
+        "Colloid-Yellow-Dark",
+        "Colloid-Green",
+        "Colloid-Green-Light",
+        "Colloid-Green-Dark",
+        "Colloid-Teal",
+        "Colloid-Teal-Light",
+        "Colloid-Teal-Dark",
+        "Colloid-Grey",
+        "Colloid-Grey-Light",
+        "Colloid-Grey-Dark"
+      ],
+      "themeVariants": {
+        "blue": "Colloid",
+        "purple": "Colloid-Purple",
+        "pink": "Colloid-Pink",
+        "red": "Colloid-Red",
+        "orange": "Colloid-Orange",
+        "yellow": "Colloid-Yellow",
+        "green": "Colloid-Green",
+        "teal": "Colloid-Teal",
+        "grey": "Colloid-Grey"
+      },
+      "modeSuffixes": {
+        "default": "",
+        "dark": "-Dark",
+        "light": "-Light"
+      },
+      "folderColors": {
+        "blue": "#5294e2",
+        "green": "#4caf50",
+        "grey": "#757575",
+        "orange": "#f57c00",
+        "pink": "#ec407a",
+        "purple": "#7e57c2",
+        "red": "#e53935",
+        "teal": "#009688",
+        "yellow": "#fbc02d"
+      },
+      "install": {
+        "debian": "git clone https://github.com/vinceliuice/Colloid-icon-theme && cd Colloid-icon-theme && ./install.sh -t all",
+        "arch": "yay -S colloid-icon-theme-git",
+        "fedora": "git clone https://github.com/vinceliuice/Colloid-icon-theme && cd Colloid-icon-theme && ./install.sh -t all",
+        "upstream": "https://github.com/vinceliuice/Colloid-icon-theme"
+      }
+    },
+    "qogir": {
+      "displayName": "Qogir",
+      "description": "Uses installed Qogir color variants and applies the nearest matching GTK icon theme.",
+      "type": "theme-variant",
+      "detectThemes": [
+        "Qogir",
+        "Qogir-Dark",
+        "Qogir-Light",
+        "Qogir-Manjaro",
+        "Qogir-Manjaro-Dark",
+        "Qogir-Manjaro-Light",
+        "Qogir-Ubuntu",
+        "Qogir-Ubuntu-Dark",
+        "Qogir-Ubuntu-Light"
+      ],
+      "themeVariants": {
+        "blue": "Qogir",
+        "manjaro": "Qogir-Manjaro",
+        "ubuntu": "Qogir-Ubuntu"
+      },
+      "modeSuffixes": {
+        "default": "",
+        "dark": "-Dark",
+        "light": "-Light"
+      },
+      "folderColors": {
+        "blue": "#5294e2",
+        "manjaro": "#16a085",
+        "ubuntu": "#e95420"
+      },
+      "install": {
+        "debian": "git clone https://github.com/vinceliuice/Qogir-icon-theme && cd Qogir-icon-theme && ./install.sh -t all -c all",
+        "arch": "yay -S qogir-icon-theme",
+        "fedora": "git clone https://github.com/vinceliuice/Qogir-icon-theme && cd Qogir-icon-theme && ./install.sh -t all -c all",
+        "upstream": "https://github.com/vinceliuice/Qogir-icon-theme"
+      }
+    }
+  }
+}

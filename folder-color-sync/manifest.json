@@ -1,0 +1,37 @@
+{
+  "id": "folder-color-sync",
+  "name": "Folder Color Sync",
+  "version": "0.1.0",
+  "minNoctaliaVersion": "4.4.0",
+  "author": "Raell",
+  "license": "MIT",
+  "repository": "https://github.com/raellx22/raell-noctalia-plugins",
+  "description": "Synchronizes GTK folder icon colors with the active Noctalia palette.",
+  "tags": [
+    "Theming",
+    "GTK",
+    "Icons",
+    "Utility"
+  ],
+  "entryPoints": {
+    "main": "Main.qml",
+    "settings": "Settings.qml"
+  },
+  "dependencies": {
+    "plugins": []
+  },
+  "metadata": {
+    "defaultSettings": {
+      "enabled": false,
+      "autoSync": true,
+      "iconPack": "papirus",
+      "baseTheme": "auto",
+      "colorKey": "mPrimary",
+      "applyGtkTheme": true,
+      "syncIntervalSeconds": 5,
+      "lastAppliedTheme": "",
+      "lastAppliedColor": "",
+      "lastMatchedColor": ""
+    }
+  }
+}
