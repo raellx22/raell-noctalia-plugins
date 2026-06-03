@@ -1,6 +1,8 @@
 import QtQuick
 import QtQuick.Layouts
+import Quickshell
 import qs.Commons
+import qs.Services.UI
 import qs.Widgets
 
 ColumnLayout {
@@ -18,6 +20,8 @@ ColumnLayout {
   property int editPanelHeight: cfg.panelHeight ?? defaults.panelHeight ?? 700
   property real editPanelScale: cfg.panelScale ?? defaults.panelScale ?? 1
   property string editMediaVisualizerEffect: cfg.mediaVisualizerEffect ?? defaults.mediaVisualizerEffect ?? "bars"
+  property string editAudioSliderEffect: cfg.audioSliderEffect ?? defaults.audioSliderEffect ?? "wave"
+  property string editMicrophoneSliderEffect: cfg.microphoneSliderEffect ?? defaults.microphoneSliderEffect ?? "pulse"
   property string editAvatarMusicEffect: cfg.avatarMusicEffect ?? defaults.avatarMusicEffect ?? "ring"
   property string editAvatarShape: cfg.avatarShape ?? defaults.avatarShape ?? "circle"
   property string editProfileDanceGifPath: cfg.profileDanceGifPath ?? defaults.profileDanceGifPath ?? ""
@@ -40,6 +44,7 @@ ColumnLayout {
   property bool editShowCalendar: cfg.showCalendar ?? defaults.showCalendar ?? true
   property bool editShowRecordingCard: cfg.showRecordingCard ?? defaults.showRecordingCard ?? true
   property string editIconName: cfg.iconName ?? defaults.iconName ?? "layout-dashboard"
+  property string pendingImageTarget: ""
 
   spacing: Style.marginM
 
@@ -147,13 +152,16 @@ ColumnLayout {
     color: Color.mOnSurface
   }
 
-  NTextInput {
+  NTextInputButton {
     Layout.fillWidth: true
     label: pluginApi?.tr("settings.avatarPath")
     description: pluginApi?.tr("settings.avatarPathDesc")
     placeholderText: "~/Pictures/profile.gif"
     text: root.editAvatarPath
-    onTextChanged: root.editAvatarPath = text
+    buttonIcon: "photo"
+    buttonTooltip: pluginApi?.tr("settings.chooseImageFile")
+    onInputTextChanged: text => root.editAvatarPath = text
+    onButtonClicked: root.openImagePicker("avatar")
   }
 
   NToggle {
@@ -280,6 +288,68 @@ ColumnLayout {
 
   NComboBox {
     Layout.fillWidth: true
+    label: pluginApi?.tr("settings.audioSliderEffect")
+    description: pluginApi?.tr("settings.audioSliderEffectDesc")
+    model: [
+      {
+        "key": "none",
+        "name": pluginApi?.tr("settings.sliderEffectNone")
+      },
+      {
+        "key": "wave",
+        "name": pluginApi?.tr("settings.sliderEffectWave")
+      },
+      {
+        "key": "zigzag",
+        "name": pluginApi?.tr("settings.sliderEffectZigzag")
+      },
+      {
+        "key": "pulse",
+        "name": pluginApi?.tr("settings.sliderEffectPulse")
+      },
+      {
+        "key": "bars",
+        "name": pluginApi?.tr("settings.sliderEffectBars")
+      }
+    ]
+    currentKey: root.editAudioSliderEffect
+    onSelected: key => root.editAudioSliderEffect = key
+    defaultValue: defaults.audioSliderEffect ?? "wave"
+  }
+
+  NComboBox {
+    Layout.fillWidth: true
+    label: pluginApi?.tr("settings.microphoneSliderEffect")
+    description: pluginApi?.tr("settings.microphoneSliderEffectDesc")
+    model: [
+      {
+        "key": "none",
+        "name": pluginApi?.tr("settings.sliderEffectNone")
+      },
+      {
+        "key": "wave",
+        "name": pluginApi?.tr("settings.sliderEffectWave")
+      },
+      {
+        "key": "zigzag",
+        "name": pluginApi?.tr("settings.sliderEffectZigzag")
+      },
+      {
+        "key": "pulse",
+        "name": pluginApi?.tr("settings.sliderEffectPulse")
+      },
+      {
+        "key": "bars",
+        "name": pluginApi?.tr("settings.sliderEffectBars")
+      }
+    ]
+    currentKey: root.editMicrophoneSliderEffect
+    onSelected: key => root.editMicrophoneSliderEffect = key
+    defaultValue: defaults.microphoneSliderEffect ?? "pulse"
+  }
+
+  NComboBox {
+    Layout.fillWidth: true
     label: pluginApi?.tr("settings.avatarMusicEffect")
     description: pluginApi?.tr("settings.avatarMusicEffectDesc")
     model: [
@@ -317,13 +387,16 @@ ColumnLayout {
     defaultValue: defaults.avatarMusicEffect ?? "ring"
   }
 
-  NTextInput {
+  NTextInputButton {
     Layout.fillWidth: true
     label: pluginApi?.tr("settings.profileDanceGifPath")
     description: pluginApi?.tr("settings.profileDanceGifPathDesc")
     placeholderText: "~/Pictures/dance.gif"
     text: root.editProfileDanceGifPath
-    onTextChanged: root.editProfileDanceGifPath = text
+    buttonIcon: "photo"
+    buttonTooltip: pluginApi?.tr("settings.chooseImageFile")
+    onInputTextChanged: text => root.editProfileDanceGifPath = text
+    onButtonClicked: root.openImagePicker("dance")
   }
 
   NToggle {
@@ -569,6 +642,8 @@ ColumnLayout {
     pluginApi.pluginSettings.panelHeight = root.editPanelHeight;
     pluginApi.pluginSettings.panelScale = root.editPanelScale;
     pluginApi.pluginSettings.mediaVisualizerEffect = root.editMediaVisualizerEffect;
+    pluginApi.pluginSettings.audioSliderEffect = root.editAudioSliderEffect;
+    pluginApi.pluginSettings.microphoneSliderEffect = root.editMicrophoneSliderEffect;
     pluginApi.pluginSettings.avatarMusicEffect = root.editAvatarMusicEffect;
     pluginApi.pluginSettings.avatarShape = root.editAvatarShape;
     pluginApi.pluginSettings.profileDanceGifPath = root.editProfileDanceGifPath;
@@ -596,5 +671,36 @@ ColumnLayout {
     pluginApi.saveSettings();
 
     Logger.i("RaellDashboard", "Settings saved");
+  }
+
+  function pickerInitialPath(path) {
+    const resolved = Settings.preprocessPath(path || "");
+    const slash = resolved.lastIndexOf("/");
+    if (slash > 0)
+      return resolved.substring(0, slash);
+    return Quickshell.env("HOME") || "/home";
+  }
+
+  function openImagePicker(target) {
+    root.pendingImageTarget = target;
+    const currentPath = target === "dance" ? root.editProfileDanceGifPath : root.editAvatarPath;
+    imagePicker.initialPath = root.pickerInitialPath(currentPath);
+    imagePicker.openFilePicker();
+  }
+
+  NFilePicker {
+    id: imagePicker
+    title: pluginApi?.tr("settings.chooseImageFile")
+    selectionMode: "files"
+    nameFilters: ImageCacheService.extendedImageFilters
+    initialPath: Quickshell.env("HOME") || "/home"
+    onAccepted: paths => {
+      if (!paths || paths.length === 0)
+        return;
+      if (root.pendingImageTarget === "dance")
+        root.editProfileDanceGifPath = paths[0];
+      else
+        root.editAvatarPath = paths[0];
+    }
   }
 }

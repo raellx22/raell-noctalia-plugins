@@ -1,7 +1,7 @@
 {
   "id": "raell-dashboard",
   "name": "Raell Dashboard",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "minNoctaliaVersion": "4.4.1",
   "author": "Raell",
   "license": "MIT",
@@ -32,6 +32,8 @@
       "panelHeight": 700,
       "panelScale": 1,
       "mediaVisualizerEffect": "bars",
+      "audioSliderEffect": "wave",
+      "microphoneSliderEffect": "pulse",
       "avatarMusicEffect": "ring",
       "avatarShape": "circle",
       "profileDanceGifPath": "",

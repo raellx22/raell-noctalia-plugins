@@ -3,6 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
+import Quickshell.Services.Pipewire
 import qs.Commons
 import qs.Modules.Cards
 import qs.Modules.Panels.Settings
@@ -45,11 +46,14 @@ Item {
     return WallpaperService.getWallpaper(activeScreen?.name ?? "") || "";
   }
   readonly property string mediaVisualizerEffect: cfg.mediaVisualizerEffect ?? defaults.mediaVisualizerEffect ?? "bars"
+  readonly property string audioSliderEffect: cfg.audioSliderEffect ?? defaults.audioSliderEffect ?? "wave"
+  readonly property string microphoneSliderEffect: cfg.microphoneSliderEffect ?? defaults.microphoneSliderEffect ?? "pulse"
   readonly property string avatarMusicEffect: cfg.avatarMusicEffect ?? defaults.avatarMusicEffect ?? "ring"
   readonly property string avatarShape: cfg.avatarShape ?? defaults.avatarShape ?? "circle"
   readonly property bool musicActive: MediaService.currentPlayer !== null && MediaService.isPlaying
   readonly property string panelSpectrumComponentId: "plugin:raell-dashboard:panel:" + (activeScreen?.name ?? "unknown")
-  readonly property bool needsPanelSpectrum: musicActive && mediaVisualizerEffect !== "" && mediaVisualizerEffect !== "none"
+  readonly property bool needsMediaSpectrum: activeDetailView === "media" || (mediaVisualizerEffect !== "" && mediaVisualizerEffect !== "none")
+  readonly property bool needsPanelSpectrum: musicActive && needsMediaSpectrum
   readonly property real maxPanelWidth: Math.max(760, (activeScreen?.width ?? 1280) - Style.marginXL * 4)
   readonly property real maxPanelHeight: Math.max(560, (activeScreen?.height ?? 760) - Style.marginXL * 4)
   readonly property real panelUnit: Style.uiScaleRatio * localScale
@@ -67,7 +71,7 @@ Item {
   property string expandedNotificationId: ""
   property string activeDetailView: ""
   readonly property bool centerDetailOpen: activeDetailView === "performance" || activeDetailView === "audio"
-  readonly property bool rightDetailOpen: activeDetailView === "media" || activeDetailView === "notifications" || activeDetailView === "weather" || activeDetailView === "calendar"
+  readonly property bool rightDetailOpen: activeDetailView === "media" || activeDetailView === "notifications" || activeDetailView === "weather" || activeDetailView === "calendar" || activeDetailView === "screenUsage"
   property var pendingIpcCommand: []
   property string pendingNativePanelName: ""
   property string pendingCaptureAction: ""
@@ -77,6 +81,22 @@ Item {
   property string lastRecordOutputPath: ""
   property string lastRecordFormat: ""
   property string toolkitRecordState: ""
+  readonly property string screenUsageDirPath: (Quickshell.env("XDG_CACHE_HOME") || Quickshell.env("HOME") + "/.cache") + "/raell-dashboard"
+  readonly property string screenUsageFilePath: screenUsageDirPath + "/screen-usage.json"
+  property string usageCurrentAppId: ""
+  property string usageCurrentAppName: ""
+  property string usageCurrentAppTitle: ""
+  property double usageLastSampleMs: 0
+  property int screenUsageRangeDays: 1
+  property real sliderEffectPhase: 0
+  property var microphoneSpectrumValues: []
+  property bool microphoneSpectrumIdle: true
+  property real microphoneSignalLevel: 0
+  property var easyEffectsPresets: []
+  property string activeEasyEffectsPreset: ""
+  property bool easyEffectsAvailable: false
+  property string easyEffectsStatus: ""
+  readonly property bool microphoneSignalActive: AudioService.hasInput && !AudioService.inputMuted && !microphoneSpectrumIdle && microphoneSignalLevel > 0.035
   readonly property bool toolkitRecording: toolkitRecordState === "recording"
   readonly property string captureScriptPath: {
     const url = Qt.resolvedUrl("scripts/capture.sh").toString();
@@ -93,9 +113,12 @@ Item {
     SystemStatService.registerComponent("raell-dashboard");
     if (root.needsPanelSpectrum)
       SpectrumService.registerComponent(root.panelSpectrumComponentId);
+    root.resetScreenUsageTracker();
   }
 
   Component.onDestruction: {
+    root.sampleScreenUsage();
+    root.saveScreenUsage();
     SystemStatService.unregisterComponent("raell-dashboard");
     SpectrumService.unregisterComponent(root.panelSpectrumComponentId);
   }
@@ -105,6 +128,11 @@ Item {
       SpectrumService.registerComponent(root.panelSpectrumComponentId);
     else
       SpectrumService.unregisterComponent(root.panelSpectrumComponentId);
+  }
+
+  onActiveDetailViewChanged: {
+    if (activeDetailView === "media")
+      root.refreshEasyEffects();
   }
 
   function tr(key) {
@@ -151,11 +179,320 @@ Item {
     return Math.round(Number(value || 0)) + "%";
   }
 
+  function dateKey(date) {
+    const d = date || new Date();
+    const year = d.getFullYear();
+    const month = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return year + "-" + month + "-" + day;
+  }
+
+  function durationText(seconds) {
+    const total = Math.max(0, Math.round(Number(seconds || 0)));
+    const hours = Math.floor(total / 3600);
+    const minutes = Math.floor((total % 3600) / 60);
+    if (hours > 0)
+      return hours + "h " + String(minutes).padStart(2, "0") + "m";
+    if (minutes > 0)
+      return minutes + "m";
+    return total + "s";
+  }
+
+  function focusedUsageApp() {
+    const window = CompositorService.getFocusedWindow();
+    if (!window)
+      return null;
+
+    const rawId = String(window.appId || "").trim();
+    const title = String(window.title || "").replace(/(\r\n|\n|\r)/g, "").trim();
+    const appId = rawId !== "" ? rawId.toLowerCase() : (title !== "" ? title.toLowerCase() : "");
+    if (appId === "")
+      return null;
+    if (root.isScreenUsageExcludedApp(appId))
+      return null;
+
+    return {
+      "id": appId,
+      "name": CompositorService.getCleanAppName(rawId, title),
+      "title": title
+    };
+  }
+
+  function isScreenUsageExcludedApp(appId) {
+    const id = String(appId || "").toLowerCase();
+    if (id === "" || id === "unknown")
+      return true;
+    if (id.indexOf("dev.noctalia.") === 0 || id === "noctalia" || id.indexOf("quickshell") >= 0)
+      return true;
+
+    const compact = id.replace(/[._\\-\\s]/g, "");
+    const patterns = ["xdg-desktop-portal", "xdgdesktopportal", "org.freedesktop.portal", "org.freedesktop.policykit", "polkit", "gcr-prompter", "kwallet", "zenity"];
+    for (let i = 0; i < patterns.length; i++) {
+      const pattern = patterns[i];
+      if (id.indexOf(pattern) >= 0 || compact.indexOf(pattern.replace(/[._\\-\\s]/g, "")) >= 0)
+        return true;
+    }
+    return false;
+  }
+
+  function resetScreenUsageTracker() {
+    const app = root.focusedUsageApp();
+    root.usageCurrentAppId = app ? app.id : "";
+    root.usageCurrentAppName = app ? app.name : "";
+    root.usageCurrentAppTitle = app ? app.title : "";
+    root.usageLastSampleMs = Date.now();
+  }
+
+  function sampleScreenUsage() {
+    const now = Date.now();
+    const elapsed = root.usageLastSampleMs > 0 ? Math.round((now - root.usageLastSampleMs) / 1000) : 0;
+
+    if (elapsed > 0 && elapsed <= 300 && root.usageCurrentAppId !== "")
+      root.addScreenUsage(root.usageCurrentAppId, root.usageCurrentAppName, root.usageCurrentAppTitle, elapsed);
+
+    const app = root.focusedUsageApp();
+    root.usageCurrentAppId = app ? app.id : "";
+    root.usageCurrentAppName = app ? app.name : "";
+    root.usageCurrentAppTitle = app ? app.title : "";
+    root.usageLastSampleMs = now;
+  }
+
+  function addScreenUsage(appId, appName, appTitle, seconds) {
+    const key = root.dateKey(new Date());
+    const days = Object.assign({}, screenUsageAdapter.days || {});
+    const day = Object.assign({
+                                "total": 0,
+                                "apps": {}
+                              }, days[key] || {});
+    const apps = Object.assign({}, day.apps || {});
+    const hourly = (day.hourly || new Array(24).fill(0)).slice(0, 24);
+    while (hourly.length < 24)
+      hourly.push(0);
+    const appHourly = Object.assign({}, day.appHourly || {});
+    const appBuckets = (appHourly[appId] || new Array(24).fill(0)).slice(0, 24);
+    while (appBuckets.length < 24)
+      appBuckets.push(0);
+    const app = Object.assign({
+                                "name": appName || appId,
+                                "title": appTitle || "",
+                                "seconds": 0
+                              }, apps[appId] || {});
+
+    app.name = appName || app.name || appId;
+    app.title = appTitle || app.title || "";
+    app.seconds = Math.max(0, Math.round(Number(app.seconds || 0) + Number(seconds || 0)));
+    apps[appId] = app;
+    const hour = new Date().getHours();
+    hourly[hour] = Math.max(0, Math.round(Number(hourly[hour] || 0) + Number(seconds || 0)));
+    appBuckets[hour] = Math.max(0, Math.round(Number(appBuckets[hour] || 0) + Number(seconds || 0)));
+    appHourly[appId] = appBuckets;
+    day.apps = apps;
+    day.hourly = hourly;
+    day.appHourly = appHourly;
+    day.total = Math.max(0, Math.round(Number(day.total || 0) + Number(seconds || 0)));
+    days[key] = day;
+    screenUsageAdapter.days = root.prunedScreenUsageDays(days);
+    screenUsageSaveTimer.restart();
+  }
+
+  function prunedScreenUsageDays(days) {
+    const entries = Object.keys(days || {}).sort();
+    while (entries.length > 14) {
+      const key = entries.shift();
+      delete days[key];
+    }
+    return days;
+  }
+
+  function screenUsageDay(key) {
+    const days = screenUsageAdapter.days || {};
+    return days[key || root.dateKey(new Date())] || {
+      "total": 0,
+      "apps": {}
+    };
+  }
+
+  function screenUsageTodayTotal() {
+    return root.screenUsageDay(root.dateKey(new Date())).total || 0;
+  }
+
+  function screenUsageTotalForRange(rangeDays) {
+    const days = Math.max(1, Math.min(14, Number(rangeDays || 1)));
+    let total = 0;
+    for (let i = 0; i < days; i++) {
+      const date = new Date();
+      date.setDate(date.getDate() - i);
+      total += Number(root.screenUsageDay(root.dateKey(date)).total || 0);
+    }
+    return total;
+  }
+
+  function screenUsageMergedApps(rangeDays) {
+    const days = Math.max(1, Math.min(14, Number(rangeDays || 1)));
+    const merged = {};
+    for (let i = 0; i < days; i++) {
+      const date = new Date();
+      date.setDate(date.getDate() - i);
+      const apps = root.screenUsageDay(root.dateKey(date)).apps || {};
+      for (const appId in apps) {
+        if (root.isScreenUsageExcludedApp(appId))
+          continue;
+        const source = apps[appId];
+        const current = merged[appId] || {
+          "id": appId,
+          "name": source.name || appId,
+          "title": source.title || "",
+          "seconds": 0
+        };
+        current.seconds += Number(source.seconds || 0);
+        current.name = source.name || current.name;
+        current.title = source.title || current.title;
+        merged[appId] = current;
+      }
+    }
+    return merged;
+  }
+
+  function screenUsageTopApps(limit, rangeDays) {
+    const apps = root.screenUsageMergedApps(rangeDays || 1);
+    const rows = [];
+    for (const appId in apps) {
+      const app = apps[appId];
+      rows.push({
+                  "id": appId,
+                  "name": app.name || appId,
+                  "title": app.title || "",
+                  "seconds": Number(app.seconds || 0)
+                });
+    }
+    rows.sort((a, b) => b.seconds - a.seconds);
+    return limit === undefined || limit < 0 ? rows : rows.slice(0, limit);
+  }
+
+  function screenUsageWeekModel() {
+    const rows = [];
+    let maxSeconds = 1;
+    for (let i = 6; i >= 0; i--) {
+      const date = new Date();
+      date.setDate(date.getDate() - i);
+      const total = Number(root.screenUsageDay(root.dateKey(date)).total || 0);
+      maxSeconds = Math.max(maxSeconds, total);
+      rows.push({
+                  "label": I18n.locale.dayName(date.getDay(), Locale.ShortFormat).substring(0, 3),
+                  "seconds": total
+                });
+    }
+    for (let j = 0; j < rows.length; j++)
+      rows[j].ratio = Math.max(0.08, rows[j].seconds / maxSeconds);
+    return rows;
+  }
+
+  function screenUsageMaxAppSeconds(apps) {
+    let maxSeconds = 1;
+    for (let i = 0; i < apps.length; i++)
+      maxSeconds = Math.max(maxSeconds, Number(apps[i].seconds || 0));
+    return maxSeconds;
+  }
+
+  function saveScreenUsage() {
+    screenUsageFileView.writeAdapter();
+  }
+
   function nodeLabel(node) {
     if (!node)
       return "--";
     const props = node.properties || {};
     return props["node.nick"] || props["node.description"] || props["media.name"] || props["application.name"] || node.description || node.name || "--";
+  }
+
+  function nodeKey(node) {
+    if (!node)
+      return "";
+    if (node.id !== undefined && node.id !== null)
+      return String(node.id);
+    return node.name || root.nodeLabel(node);
+  }
+
+  function bluetoothDeviceName(device) {
+    if (!device)
+      return I18n.tr("common.bluetooth");
+    return device.name || device.deviceName || device.alias || I18n.tr("common.unknown");
+  }
+
+  function bluetoothBatteryText(device) {
+    if (!device || !device.batteryAvailable)
+      return "-";
+    const battery = BluetoothService.getBatteryPercent(device);
+    return battery === null ? "-" : battery + "%";
+  }
+
+  function bluetoothDetailText() {
+    if (!BluetoothService.bluetoothAvailable)
+      return I18n.tr("common.not-found");
+    if (!BluetoothService.enabled)
+      return I18n.tr("common.disabled");
+
+    const devices = BluetoothService.connectedDevices || [];
+    if (devices.length === 0)
+      return root.tr("openPanel");
+
+    const firstName = root.bluetoothDeviceName(devices[0]);
+    return devices.length === 1 ? firstName : firstName + " +" + (devices.length - 1);
+  }
+
+  function bluetoothTooltipRows() {
+    if (!BluetoothService.bluetoothAvailable)
+      return [[I18n.tr("common.bluetooth"), I18n.tr("common.not-found")]];
+    if (!BluetoothService.enabled)
+      return [[I18n.tr("common.bluetooth"), I18n.tr("common.disabled")]];
+
+    const devices = BluetoothService.connectedDevices || [];
+    if (devices.length === 0)
+      return [[I18n.tr("bluetooth.panel.connected-devices"), I18n.tr("common.none")]];
+
+    const rows = [[I18n.tr("bluetooth.panel.connected-devices"), String(devices.length)]];
+    const maxDevices = Math.min(devices.length, 2);
+    for (let i = 0; i < maxDevices; i++) {
+      const device = devices[i];
+      rows.push([root.bluetoothDeviceName(device), BluetoothService.getSignalStrength(device)]);
+      rows.push([I18n.tr("common.battery"), root.bluetoothBatteryText(device)]);
+      rows.push([I18n.tr("common.paired"), device.paired ? I18n.tr("common.yes") : I18n.tr("common.no")]);
+      rows.push([I18n.tr("common.trusted"), device.trusted ? I18n.tr("common.yes") : I18n.tr("common.no")]);
+      if (device.address)
+        rows.push([I18n.tr("bluetooth.panel.device-address"), device.address]);
+    }
+    if (devices.length > maxDevices)
+      rows.push(["+", String(devices.length - maxDevices)]);
+    return rows;
+  }
+
+  function audioDeviceOptions(nodes) {
+    const options = [];
+    if (!nodes)
+      return options;
+    const count = nodes.length !== undefined ? nodes.length : nodes.count ?? 0;
+    for (let i = 0; i < count; i++) {
+      const node = nodes.get ? nodes.get(i) : nodes[i];
+      if (node) {
+        options.push({
+                       "key": root.nodeKey(node),
+                       "name": root.nodeLabel(node)
+                     });
+      }
+    }
+    return options;
+  }
+
+  function audioNodeByKey(nodes, key) {
+    if (!nodes || key === "")
+      return null;
+    const count = nodes.length !== undefined ? nodes.length : nodes.count ?? 0;
+    for (let i = 0; i < count; i++) {
+      const node = nodes.get ? nodes.get(i) : nodes[i];
+      if (node && root.nodeKey(node) === key)
+        return node;
+    }
+    return null;
   }
 
   function playerLabel(player) {
@@ -373,6 +710,126 @@ Item {
     return Math.max(minValue, Math.min(maxValue, value));
   }
 
+  function spectrumSignal(values) {
+    if (!values || values.length === undefined || values.length === 0)
+      return 0;
+    let peak = 0;
+    let total = 0;
+    for (let i = 0; i < values.length; i++) {
+      const value = root.clamp(Number(values[i] || 0), 0, 1);
+      peak = Math.max(peak, value);
+      total += value;
+    }
+    const average = total / values.length;
+    return root.clamp(peak * 0.68 + average * 0.32, 0, 1);
+  }
+
+  function spectrumAverage() {
+    return root.spectrumSignal(SpectrumService.values);
+  }
+
+  function parseEasyEffectsPresets(text) {
+    const lines = String(text || "").split("\n");
+    const presets = [];
+    let inOutputSection = false;
+    let sawSection = false;
+
+    for (let i = 0; i < lines.length; i++) {
+      let line = lines[i].trim();
+      if (line === "")
+        continue;
+
+      const lower = line.toLowerCase();
+      if (lower.indexOf("no output presets") >= 0)
+        return [];
+      if (lower.indexOf("output") >= 0 && lower.indexOf("preset") >= 0) {
+        inOutputSection = true;
+        sawSection = true;
+        continue;
+      }
+      if (lower.indexOf("input") >= 0 && lower.indexOf("preset") >= 0) {
+        inOutputSection = false;
+        sawSection = true;
+        continue;
+      }
+      if (sawSection && !inOutputSection)
+        continue;
+
+      line = line.replace(/^\d+\s+/, "").replace(/^[-*]+\s*/, "");
+      if (line !== "" && presets.indexOf(line) === -1)
+        presets.push(line);
+    }
+
+    return presets;
+  }
+
+  function parseEasyEffectsActivePreset(text) {
+    const lines = String(text || "").split("\n");
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i].trim();
+      if (line === "")
+        continue;
+      const lower = line.toLowerCase();
+      if (lower.indexOf("output:") === 0)
+        return line.slice(line.indexOf(":") + 1).trim();
+      return line;
+    }
+    return "";
+  }
+
+  function easyEffectsPresetOptions() {
+    const options = [];
+    const presets = root.easyEffectsPresets || [];
+    for (let i = 0; i < presets.length; i++) {
+      const preset = String(presets[i] || "");
+      if (preset !== "") {
+        options.push({
+                       "key": preset,
+                       "name": preset
+                     });
+      }
+    }
+    return options;
+  }
+
+  function refreshEasyEffects() {
+    if (!easyEffectsPresetsProcess.running)
+      easyEffectsPresetsProcess.exec({ command: ["easyeffects", "--presets"] });
+    if (!easyEffectsActiveProcess.running)
+      easyEffectsActiveProcess.exec({ command: ["easyeffects", "--last-loaded-preset", "output"] });
+  }
+
+  function applyEasyEffectsPreset(preset) {
+    if (!preset || preset === "")
+      return;
+    root.activeEasyEffectsPreset = preset;
+    root.easyEffectsStatus = root.tr("easyEffectsApplying");
+    Quickshell.execDetached(["easyeffects", "--load-preset", preset]);
+    easyEffectsRefreshTimer.restart();
+  }
+
+  function equalizerBandLevel(index, count) {
+    const values = SpectrumService.values || [];
+    const length = values.length || 0;
+    if (length === 0)
+      return 0.18 + ((index % 3) * 0.08);
+
+    const start = Math.floor(index * length / count);
+    const end = Math.max(start + 1, Math.floor((index + 1) * length / count));
+    let peak = 0;
+    let total = 0;
+    let samples = 0;
+    for (let i = start; i < Math.min(end, length); i++) {
+      const value = root.clamp(Number(values[i] || 0), 0, 1);
+      peak = Math.max(peak, value);
+      total += value;
+      samples++;
+    }
+    const average = samples > 0 ? total / samples : 0;
+    const signal = root.clamp(peak * 0.72 + average * 0.28, 0, 1);
+    return root.musicActive ? root.clamp(0.16 + signal * 0.84, 0.12, 1) : 0.22;
+  }
+
   Timer {
     id: deferredIpcTimer
     interval: 180
@@ -382,6 +839,35 @@ Item {
         Quickshell.execDetached(root.pendingIpcCommand);
         root.pendingIpcCommand = [];
       }
+    }
+  }
+
+  Timer {
+    interval: 50
+    running: root.musicActive || root.microphoneSignalActive
+    repeat: true
+    onTriggered: root.sliderEffectPhase += 0.16
+  }
+
+  PwAudioSpectrum {
+    id: microphoneSpectrum
+    node: Pipewire.defaultAudioSource
+    enabled: AudioService.hasInput && !AudioService.inputMuted
+    frameRate: Settings.data.audio.spectrumFrameRate
+    lowerCutoff: 80
+    upperCutoff: 8000
+    noiseReduction: 0.84
+    smoothing: true
+
+    onValuesChanged: {
+      root.microphoneSpectrumValues = microphoneSpectrum.values;
+      root.microphoneSignalLevel = microphoneSpectrum.idle ? 0 : root.spectrumSignal(microphoneSpectrum.values);
+    }
+
+    onIdleChanged: {
+      root.microphoneSpectrumIdle = microphoneSpectrum.idle;
+      if (microphoneSpectrum.idle)
+        root.microphoneSignalLevel = 0;
     }
   }
 
@@ -447,6 +933,88 @@ Item {
       root.lastRecordStatus = state;
       root.lastRecordOutputPath = outputPath;
       root.lastRecordFormat = format;
+    }
+  }
+
+  Timer {
+    id: easyEffectsRefreshTimer
+    interval: 900
+    repeat: false
+    onTriggered: root.refreshEasyEffects()
+  }
+
+  Process {
+    id: easyEffectsPresetsProcess
+    stdout: StdioCollector {}
+    stderr: StdioCollector {}
+    onExited: code => {
+      root.easyEffectsAvailable = code === 0;
+      if (code !== 0) {
+        root.easyEffectsStatus = root.tr("easyEffectsUnavailable");
+        return;
+      }
+
+      root.easyEffectsPresets = root.parseEasyEffectsPresets(stdout.text);
+      root.easyEffectsStatus = root.easyEffectsPresets.length > 0 ? "" : root.tr("easyEffectsNoPresets");
+    }
+  }
+
+  Process {
+    id: easyEffectsActiveProcess
+    stdout: StdioCollector {}
+    stderr: StdioCollector {}
+    onExited: code => {
+      if (code !== 0)
+        return;
+      root.activeEasyEffectsPreset = root.parseEasyEffectsActivePreset(stdout.text);
+    }
+  }
+
+  Process {
+    id: screenUsageInitProcess
+    running: true
+    command: ["bash", "-c", "mkdir -p '" + root.screenUsageDirPath + "' && if [ ! -f '" + root.screenUsageFilePath + "' ]; then printf '{\"days\":{}}' > '" + root.screenUsageFilePath + "'; fi"]
+    onExited: code => {
+      if (code === 0)
+        screenUsageFileView.reload();
+    }
+  }
+
+  FileView {
+    id: screenUsageFileView
+    path: root.screenUsageFilePath
+    printErrors: false
+    onLoadFailed: error => {
+      if (!screenUsageInitProcess.running)
+        screenUsageInitProcess.running = true;
+    }
+
+    JsonAdapter {
+      id: screenUsageAdapter
+      property var days: ({})
+    }
+  }
+
+  Timer {
+    id: screenUsageSampleTimer
+    interval: 5000
+    repeat: true
+    running: true
+    triggeredOnStart: true
+    onTriggered: root.sampleScreenUsage()
+  }
+
+  Timer {
+    id: screenUsageSaveTimer
+    interval: 1200
+    repeat: false
+    onTriggered: root.saveScreenUsage()
+  }
+
+  Connections {
+    target: CompositorService
+    function onActiveWindowChanged() {
+      root.sampleScreenUsage();
     }
   }
 
@@ -571,6 +1139,12 @@ Item {
 
           CalendarDetailsCard {
             visible: root.activeDetailView === "calendar"
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+          }
+
+          ScreenUsageDetailsCard {
+            visible: root.activeDetailView === "screenUsage"
             Layout.fillWidth: true
             Layout.fillHeight: true
           }
@@ -949,10 +1523,11 @@ Item {
 
         ActionTile {
           labelText: root.tr("bluetooth")
-          detailText: root.tr("openPanel")
+          detailText: root.bluetoothDetailText()
           secondaryIcon: "settings"
           secondaryTooltip: root.tr("bluetoothDetails")
-          iconName: "bluetooth"
+          hoverTooltip: root.bluetoothTooltipRows()
+          iconName: !BluetoothService.enabled ? "bluetooth-off" : ((BluetoothService.connectedDevices && BluetoothService.connectedDevices.length > 0) ? "bluetooth-connected" : "bluetooth")
           active: BluetoothService.enabled
           onTriggered: BluetoothService.setBluetoothEnabled(!BluetoothService.enabled)
           onSecondaryTriggered: root.toggleNativePanel("bluetoothPanel")
@@ -1033,6 +1608,8 @@ Item {
     property string iconName: ""
     property string secondaryIcon: ""
     property string secondaryTooltip: ""
+    property var hoverTooltip: null
+    property string hoverTooltipDirection: "right"
     property bool active: false
     signal triggered
     signal secondaryTriggered
@@ -1057,6 +1634,14 @@ Item {
 
     HoverHandler {
       id: hoverHandler
+
+      onHoveredChanged: {
+        const hasTooltip = actionTile.hoverTooltip !== null && actionTile.hoverTooltip !== "" && actionTile.hoverTooltip.length !== 0;
+        if (hovered && hasTooltip)
+          TooltipService.show(actionTile, actionTile.hoverTooltip, actionTile.hoverTooltipDirection);
+        else
+          TooltipService.hide(actionTile);
+      }
     }
 
     ColumnLayout {
@@ -2137,6 +2722,10 @@ Item {
             labelText: root.tr("outputVolume")
             valueText: Math.round(AudioService.volume * 100) + "%"
             value: AudioService.volume
+            reactiveEffect: root.audioSliderEffect
+            reactiveActive: root.musicActive
+            reactiveLevel: root.musicActive ? root.spectrumAverage() : 0
+            reactiveValues: SpectrumService.values
             enabled: AudioService.sink !== null || AudioService.wpctlAvailable
             onMoved: value => AudioService.setVolume(value)
           }
@@ -2146,6 +2735,10 @@ Item {
             labelText: root.tr("inputVolume")
             valueText: Math.round(AudioService.inputVolume * 100) + "%"
             value: AudioService.inputVolume
+            reactiveEffect: root.microphoneSliderEffect
+            reactiveActive: root.microphoneSignalActive
+            reactiveLevel: root.microphoneSignalLevel
+            reactiveValues: root.microphoneSpectrumValues
             enabled: AudioService.hasInput || AudioService.wpctlAvailable
             onMoved: value => AudioService.setInputVolume(value)
           }
@@ -2162,7 +2755,14 @@ Item {
           valueText: root.nodeLabel(AudioService.sink)
           iconName: AudioService.muted ? "volume-off" : "volume"
           muted: AudioService.muted
+          devices: root.audioDeviceOptions(AudioService.sinks)
+          currentDeviceKey: root.nodeKey(AudioService.sink)
           onToggleMuted: AudioService.setOutputMuted(!AudioService.muted)
+          onDeviceSelected: key => {
+            const node = root.audioNodeByKey(AudioService.sinks, key);
+            if (node)
+              AudioService.setAudioSink(node);
+          }
         }
 
         AudioDeviceTile {
@@ -2171,7 +2771,14 @@ Item {
           valueText: root.nodeLabel(AudioService.source)
           iconName: AudioService.inputMuted ? "microphone-off" : "microphone"
           muted: AudioService.inputMuted
+          devices: root.audioDeviceOptions(AudioService.sources)
+          currentDeviceKey: root.nodeKey(AudioService.source)
           onToggleMuted: AudioService.setInputMuted(!AudioService.inputMuted)
+          onDeviceSelected: key => {
+            const node = root.audioNodeByKey(AudioService.sources, key);
+            if (node)
+              AudioService.setAudioSource(node);
+          }
         }
       }
 
@@ -2250,47 +2857,57 @@ Item {
     property string valueText: ""
     property string iconName: ""
     property bool muted: false
+    property var devices: []
+    property string currentDeviceKey: ""
     signal toggleMuted
+    signal deviceSelected(string key)
 
-    Layout.preferredHeight: Math.round(76 * root.panelUnit)
+    Layout.preferredHeight: Math.round(102 * root.panelUnit)
     color: Qt.alpha(Color.mSurface, 0.42)
     radius: Style.radiusS
+    clip: true
 
-    RowLayout {
+    ColumnLayout {
       anchors.fill: parent
       anchors.margins: Style.marginM
-      spacing: Style.marginM
+      spacing: Style.marginS
 
-      NIcon {
-        icon: audioDeviceTile.iconName
-        pointSize: Style.fontSizeXL
-        color: audioDeviceTile.muted ? Color.mError : Color.mPrimary
-      }
-
-      ColumnLayout {
+      RowLayout {
         Layout.fillWidth: true
-        spacing: Style.marginXXS
+        spacing: Style.marginS
 
-        NText {
-          text: audioDeviceTile.titleText
-          color: Color.mOnSurfaceVariant
-          pointSize: Style.fontSizeS
+        NIcon {
+          icon: audioDeviceTile.iconName
+          pointSize: Style.fontSizeL
+          color: audioDeviceTile.muted ? Color.mError : Color.mPrimary
         }
 
         NText {
           Layout.fillWidth: true
-          text: audioDeviceTile.valueText
-          color: Color.mOnSurface
+          text: audioDeviceTile.titleText
+          color: Color.mOnSurfaceVariant
           pointSize: Style.fontSizeS
-          font.weight: Style.fontWeightSemiBold
           elide: Text.ElideRight
+        }
+
+        NIconButton {
+          icon: audioDeviceTile.muted ? "volume-off" : "volume"
+          baseSize: Math.round(26 * root.panelUnit)
+          tooltipText: audioDeviceTile.muted ? I18n.tr("tooltips.unmute") : I18n.tr("tooltips.mute")
+          onClicked: audioDeviceTile.toggleMuted()
         }
       }
 
-      NIconButton {
-        icon: audioDeviceTile.muted ? "volume-off" : "volume"
-        baseSize: Math.round(30 * root.panelUnit)
-        onClicked: audioDeviceTile.toggleMuted()
+      NComboBox {
+        Layout.fillWidth: true
+        Layout.preferredHeight: Math.round(34 * root.panelUnit)
+        model: audioDeviceTile.devices
+        currentKey: audioDeviceTile.currentDeviceKey
+        placeholder: audioDeviceTile.valueText
+        minimumWidth: Math.max(88, audioDeviceTile.width - Style.marginM * 2)
+        popupHeight: 240
+        enabled: audioDeviceTile.devices.length > 0
+        onSelected: key => audioDeviceTile.deviceSelected(key)
       }
     }
   }
@@ -2531,6 +3148,10 @@ Item {
         }
       }
 
+      EasyEffectsCard {
+        Layout.fillWidth: true
+      }
+
       DashboardCard {
         Layout.fillWidth: true
         Layout.fillHeight: true
@@ -2573,6 +3194,119 @@ Item {
             }
           }
         }
+      }
+    }
+  }
+
+  component EasyEffectsCard: DashboardCard {
+    id: easyEffectsCard
+
+    Layout.preferredHeight: Math.round(158 * root.panelUnit)
+    color: Qt.alpha(Color.mSurface, 0.42)
+    radius: Style.radiusS
+    clip: true
+
+    ColumnLayout {
+      anchors.fill: parent
+      anchors.margins: Style.marginM
+      spacing: Style.marginXS
+
+      RowLayout {
+        Layout.fillWidth: true
+        spacing: Style.marginS
+
+        NIcon {
+          icon: "adjustments-horizontal"
+          pointSize: Style.fontSizeL
+          color: Color.mPrimary
+        }
+
+        ColumnLayout {
+          Layout.fillWidth: true
+          spacing: 0
+
+          NText {
+            Layout.fillWidth: true
+            text: root.tr("easyEffects")
+            color: Color.mOnSurface
+            font.weight: Style.fontWeightSemiBold
+            elide: Text.ElideRight
+          }
+
+          NText {
+            Layout.fillWidth: true
+            text: root.activeEasyEffectsPreset !== "" ? root.activeEasyEffectsPreset : root.tr("easyEffectsNoActive")
+            color: root.activeEasyEffectsPreset !== "" ? Color.mPrimary : Color.mOnSurfaceVariant
+            pointSize: Style.fontSizeXS
+            elide: Text.ElideRight
+          }
+        }
+
+        NIconButton {
+          icon: "refresh"
+          baseSize: Math.round(24 * root.panelUnit)
+          tooltipText: root.tr("refresh")
+          onClicked: root.refreshEasyEffects()
+        }
+      }
+
+      RowLayout {
+        Layout.fillWidth: true
+        Layout.preferredHeight: Math.round(54 * root.panelUnit)
+        spacing: Style.marginS
+
+        Repeater {
+          model: 10
+
+          Item {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+
+            readonly property real bandLevel: root.equalizerBandLevel(index, 10)
+
+            Rectangle {
+              anchors.horizontalCenter: parent.horizontalCenter
+              anchors.bottom: parent.bottom
+              width: Math.max(4, Math.round(7 * root.panelUnit))
+              height: Math.max(Math.round(8 * root.panelUnit), parent.height * bandLevel)
+              radius: width / 2
+              color: index % 2 === 0 ? Color.mPrimary : Color.mSecondary
+              opacity: root.musicActive ? 0.86 : 0.42
+
+              Behavior on height {
+                NumberAnimation { duration: 90; easing.type: Easing.OutCubic }
+              }
+
+              Behavior on opacity {
+                NumberAnimation { duration: Style.animationFast }
+              }
+            }
+          }
+        }
+      }
+
+      NComboBox {
+        Layout.fillWidth: true
+        visible: root.easyEffectsPresets.length > 0
+        baseSize: 0.78
+        model: root.easyEffectsPresetOptions()
+        currentKey: root.activeEasyEffectsPreset
+        placeholder: root.tr("easyEffectsPreset")
+        minimumWidth: Math.max(180, easyEffectsCard.width - Style.marginM * 2)
+        popupHeight: 220
+        onSelected: key => root.applyEasyEffectsPreset(key)
+      }
+
+      NText {
+        Layout.fillWidth: true
+        visible: root.easyEffectsPresets.length === 0
+        Layout.preferredHeight: Math.round(32 * root.panelUnit)
+        text: root.easyEffectsStatus !== "" ? root.easyEffectsStatus : root.tr("easyEffectsNoPresets")
+        color: Color.mOnSurfaceVariant
+        pointSize: Style.fontSizeXS
+        horizontalAlignment: Text.AlignHCenter
+        verticalAlignment: Text.AlignVCenter
+        elide: Text.ElideRight
       }
     }
   }
@@ -2657,6 +3391,10 @@ Item {
         labelText: root.tr("volume")
         valueText: Math.round(AudioService.volume * 100) + "%"
         value: AudioService.volume
+        reactiveEffect: root.audioSliderEffect
+        reactiveActive: root.musicActive
+        reactiveLevel: root.musicActive ? root.spectrumAverage() : 0
+        reactiveValues: SpectrumService.values
         enabled: AudioService.sink !== null || AudioService.wpctlAvailable
         onMoved: value => AudioService.setVolume(value)
       }
@@ -2666,6 +3404,10 @@ Item {
         labelText: root.tr("microphone")
         valueText: Math.round(AudioService.inputVolume * 100) + "%"
         value: AudioService.inputVolume
+        reactiveEffect: root.microphoneSliderEffect
+        reactiveActive: root.microphoneSignalActive
+        reactiveLevel: root.microphoneSignalLevel
+        reactiveValues: root.microphoneSpectrumValues
         enabled: AudioService.hasInput || AudioService.wpctlAvailable
         onMoved: value => AudioService.setInputVolume(value)
       }
@@ -2691,10 +3433,16 @@ Item {
   }
 
   component ControlSlider: ColumnLayout {
+    id: controlSlider
+
     property string iconName: ""
     property string labelText: ""
     property string valueText: ""
     property real value: 0
+    property string reactiveEffect: "none"
+    property bool reactiveActive: false
+    property real reactiveLevel: 0
+    property var reactiveValues: []
     signal moved(real value)
 
     Layout.fillWidth: true
@@ -2725,13 +3473,226 @@ Item {
       }
     }
 
-    NSlider {
+    ReactiveSlider {
       Layout.fillWidth: true
       from: 0
       to: 1
       stepSize: 0.01
-      value: parent.value
-      onMoved: parent.moved(value)
+      value: controlSlider.value
+      effect: controlSlider.reactiveEffect
+      effectActive: controlSlider.reactiveActive
+      effectLevel: controlSlider.reactiveLevel
+      effectValues: controlSlider.reactiveValues
+      onMoved: controlSlider.moved(value)
+    }
+  }
+
+  component ReactiveSlider: Slider {
+    id: reactiveSlider
+
+    property string effect: "none"
+    property bool effectActive: false
+    property real effectLevel: 0
+    property var effectValues: []
+
+    readonly property real knobDiameter: Math.round((20 * root.panelUnit) / 2) * 2
+    readonly property real baseTrackHeight: Math.max(6, Math.round(7 * root.panelUnit))
+    readonly property real activeTrackHeight: Math.max(baseTrackHeight, Math.round((8 + root.clamp(effectLevel, 0, 1) * 8) * root.panelUnit))
+    readonly property real visualTrackHeight: effectActive && effect !== "none" ? activeTrackHeight : baseTrackHeight
+    readonly property real trackCanvasHeight: Math.max(knobDiameter, Math.round(26 * root.panelUnit))
+    readonly property real fillRatio: root.clamp(visualPosition, 0, 1)
+
+    Layout.preferredHeight: trackCanvasHeight
+    padding: Math.round(3 * root.panelUnit)
+    snapMode: Slider.SnapAlways
+    implicitHeight: trackCanvasHeight
+
+    onValueChanged: trackCanvas.requestPaint()
+    onVisualPositionChanged: trackCanvas.requestPaint()
+    onEffectChanged: trackCanvas.requestPaint()
+    onEffectActiveChanged: trackCanvas.requestPaint()
+    onEffectLevelChanged: trackCanvas.requestPaint()
+    onEffectValuesChanged: trackCanvas.requestPaint()
+    onEnabledChanged: trackCanvas.requestPaint()
+    onWidthChanged: trackCanvas.requestPaint()
+    onHeightChanged: trackCanvas.requestPaint()
+
+    Connections {
+      target: root
+      function onSliderEffectPhaseChanged() {
+        trackCanvas.requestPaint();
+      }
+    }
+
+    background: Canvas {
+      id: trackCanvas
+
+      x: reactiveSlider.leftPadding
+      y: reactiveSlider.topPadding + Style.pixelAlignCenter(reactiveSlider.availableHeight, reactiveSlider.trackCanvasHeight)
+      width: reactiveSlider.availableWidth
+      height: reactiveSlider.trackCanvasHeight
+      antialiasing: true
+
+      onPaint: {
+        const ctx = getContext("2d");
+        ctx.clearRect(0, 0, width, height);
+        if (width <= 0 || height <= 0)
+          return;
+
+        const centerY = height / 2;
+        const inactiveAlpha = reactiveSlider.enabled ? 1 : 0.55;
+        const active = reactiveSlider.effectActive && reactiveSlider.effect !== "none" && reactiveSlider.enabled;
+        const activeW = width * reactiveSlider.fillRatio;
+        const baseH = reactiveSlider.baseTrackHeight;
+        const effectH = reactiveSlider.visualTrackHeight;
+        const level = root.clamp(Number(reactiveSlider.effectLevel || 0), 0, 1);
+        const values = reactiveSlider.effectValues || [];
+        const valuesLen = values.length || 0;
+        const phase = root.sliderEffectPhase;
+
+        function rgba(c, alpha) {
+          return "rgba(" + Math.round(c.r * 255) + "," + Math.round(c.g * 255) + "," + Math.round(c.b * 255) + "," + alpha + ")";
+        }
+
+        function sample(position) {
+          if (valuesLen <= 0)
+            return 0;
+          const index = Math.max(0, Math.min(valuesLen - 1, Math.round(position * (valuesLen - 1))));
+          return root.clamp(Number(values[index] || 0), 0, 1);
+        }
+
+        function roundedRect(x, y, w, h, r) {
+          const radius = Math.max(0, Math.min(r, w / 2, h / 2));
+          ctx.moveTo(x + radius, y);
+          ctx.lineTo(x + w - radius, y);
+          ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+          ctx.lineTo(x + w, y + h - radius);
+          ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+          ctx.lineTo(x + radius, y + h);
+          ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+          ctx.lineTo(x, y + radius);
+          ctx.quadraticCurveTo(x, y, x + radius, y);
+        }
+
+        function fillRoundedTrack(x, y, w, h, color) {
+          ctx.fillStyle = color;
+          ctx.beginPath();
+          roundedRect(x, y, w, h, h / 2);
+          ctx.fill();
+        }
+
+        fillRoundedTrack(0, centerY - baseH / 2, width, baseH, rgba(Color.mSurface, 0.54 * inactiveAlpha));
+        ctx.strokeStyle = rgba(Color.mOutline, 0.46 * inactiveAlpha);
+        ctx.lineWidth = Style.borderS;
+        ctx.beginPath();
+        roundedRect(0, centerY - baseH / 2, width, baseH, baseH / 2);
+        ctx.stroke();
+
+        const grad = ctx.createLinearGradient(0, 0, width, 0);
+        grad.addColorStop(0, rgba(Color.mPrimary, active ? 0.84 : 0.9));
+        grad.addColorStop(0.62, rgba(Color.mSecondary, active ? 0.78 : 0.86));
+        grad.addColorStop(1, rgba(Color.mPrimary, active ? 0.92 : 1));
+
+        if (activeW <= 0)
+          return;
+
+        if (!active) {
+          fillRoundedTrack(0, centerY - baseH / 2, activeW, baseH, grad);
+          return;
+        }
+
+        ctx.save();
+        ctx.beginPath();
+        roundedRect(0, centerY - effectH / 2, activeW, effectH, effectH / 2);
+        ctx.clip();
+
+        if (reactiveSlider.effect === "bars") {
+          fillRoundedTrack(0, centerY - baseH / 2, activeW, baseH, rgba(Color.mPrimary, 0.24 + level * 0.16));
+          const bars = 30;
+          const slot = width / bars;
+          for (let i = 0; i < bars; i++) {
+            const p = i / Math.max(1, bars - 1);
+            const amp = sample(p);
+            const h = Math.max(baseH, baseH + amp * effectH * 1.25);
+            const barW = Math.max(2, slot * 0.46);
+            const x = i * slot + slot * 0.27;
+            ctx.fillStyle = rgba(i % 2 === 0 ? Color.mPrimary : Color.mSecondary, 0.28 + amp * 0.56);
+            ctx.beginPath();
+            roundedRect(x, centerY - h / 2, barW, h, barW / 2);
+            ctx.fill();
+          }
+        } else if (reactiveSlider.effect === "zigzag") {
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          ctx.lineWidth = Math.max(baseH, effectH * 0.62);
+          ctx.strokeStyle = grad;
+          ctx.beginPath();
+          const steps = 18;
+          const amp = Math.max(2, effectH * (0.28 + level * 0.5));
+          for (let i = 0; i <= steps; i++) {
+            const x = (i / steps) * width;
+            const y = centerY + (i % 2 === 0 ? -amp : amp);
+            if (i === 0)
+              ctx.moveTo(x, y);
+            else
+              ctx.lineTo(x, y);
+          }
+          ctx.stroke();
+        } else if (reactiveSlider.effect === "pulse") {
+          const pulse = 0.5 + Math.sin(phase * 2.1) * 0.5;
+          const h = root.clamp(baseH + effectH * (0.18 + level * 0.66 + pulse * 0.18), baseH, effectH * 1.22);
+          fillRoundedTrack(0, centerY - h / 2, activeW, h, grad);
+          ctx.fillStyle = rgba(Color.mSecondary, 0.1 + pulse * 0.16 + level * 0.14);
+          ctx.beginPath();
+          roundedRect(0, centerY - h / 2, activeW, h * 0.48, h * 0.24);
+          ctx.fill();
+        } else {
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          ctx.lineWidth = Math.max(baseH, effectH * 0.7);
+          ctx.strokeStyle = grad;
+          ctx.beginPath();
+          const step = Math.max(3, width / 64);
+          for (let x = 0; x <= width + step; x += step) {
+            const p = x / Math.max(1, width);
+            const amp = sample(p);
+            const y = centerY + Math.sin(p * Math.PI * 4 + phase * 1.2) * (effectH * (0.12 + amp * 0.42 + level * 0.18));
+            if (x === 0)
+              ctx.moveTo(x, y);
+            else
+              ctx.lineTo(x, y);
+          }
+          ctx.stroke();
+        }
+
+        ctx.restore();
+
+        ctx.fillStyle = rgba(Color.mPrimary, 0.1 + level * 0.12);
+        ctx.beginPath();
+        roundedRect(0, centerY - effectH / 2, activeW, effectH, effectH / 2);
+        ctx.fill();
+      }
+    }
+
+    handle: Item {
+      implicitWidth: reactiveSlider.knobDiameter
+      implicitHeight: reactiveSlider.knobDiameter
+      x: reactiveSlider.leftPadding + reactiveSlider.visualPosition * (reactiveSlider.availableWidth - width)
+      anchors.verticalCenter: parent.verticalCenter
+
+      Rectangle {
+        anchors.centerIn: parent
+        width: parent.width
+        height: parent.height
+        radius: Math.min(Style.iRadiusL, width / 2)
+        color: reactiveSlider.pressed ? Color.mHover : Color.mSurface
+        border.color: reactiveSlider.enabled ? Color.mPrimary : Color.mOutline
+        border.width: Style.borderL
+
+        Behavior on color {
+          ColorAnimation { duration: Style.animationFast }
+        }
+      }
     }
   }
 
@@ -4223,6 +5184,12 @@ Item {
           anchors.fill: parent
         }
       }
+
+      Item {
+        ScreenUsagePage {
+          anchors.fill: parent
+        }
+      }
     }
 
     WheelHandler {
@@ -4243,6 +5210,198 @@ Item {
       count: calendarSwipe.count
       currentIndex: calendarSwipe.currentIndex
       onSelected: index => calendarSwipe.currentIndex = index
+    }
+  }
+
+  component ScreenUsageDetailsCard: DashboardCard {
+    id: screenUsageDetails
+
+    readonly property var allApps: root.screenUsageTopApps(-1, root.screenUsageRangeDays)
+    readonly property int maxAppSeconds: root.screenUsageMaxAppSeconds(allApps)
+
+    clip: true
+
+    ColumnLayout {
+      anchors.fill: parent
+      anchors.margins: Style.marginL
+      spacing: Style.marginM
+
+      RowLayout {
+        Layout.fillWidth: true
+        spacing: Style.marginM
+
+        NIconButton {
+          icon: "chevron-left"
+          baseSize: Math.round(30 * root.panelUnit)
+          tooltipText: root.tr("back")
+          onClicked: root.activeDetailView = ""
+        }
+
+        ColumnLayout {
+          Layout.fillWidth: true
+          spacing: 0
+
+          NText {
+            Layout.fillWidth: true
+            text: root.tr("screenUsage")
+            pointSize: Style.fontSizeL
+            font.weight: Style.fontWeightSemiBold
+            color: Color.mOnSurface
+            elide: Text.ElideRight
+          }
+
+          NText {
+            Layout.fillWidth: true
+            text: root.tr("trackedToday")
+            pointSize: Style.fontSizeXS
+            color: Color.mOnSurfaceVariant
+            elide: Text.ElideRight
+          }
+        }
+
+        NText {
+          text: root.durationText(root.screenUsageTotalForRange(root.screenUsageRangeDays))
+          pointSize: Style.fontSizeL
+          font.weight: Style.fontWeightBold
+          font.family: Settings.data.ui.fontFixed
+          color: Color.mPrimary
+        }
+      }
+
+      RowLayout {
+        Layout.fillWidth: true
+        spacing: Style.marginS
+
+        ScreenUsageRangeButton {
+          Layout.fillWidth: true
+          labelText: root.tr("today")
+          days: 1
+        }
+
+        ScreenUsageRangeButton {
+          Layout.fillWidth: true
+          labelText: root.tr("threeDays")
+          days: 3
+        }
+
+        ScreenUsageRangeButton {
+          Layout.fillWidth: true
+          labelText: root.tr("fourteenDays")
+          days: 14
+        }
+      }
+
+      DashboardCard {
+        Layout.fillWidth: true
+        Layout.preferredHeight: Math.round(94 * root.panelUnit)
+        color: Qt.alpha(Color.mSurface, 0.42)
+        radius: Style.radiusS
+
+        RowLayout {
+          anchors.fill: parent
+          anchors.margins: Style.marginM
+          spacing: Style.marginM
+
+          ColumnLayout {
+            Layout.fillWidth: true
+            spacing: Style.marginXXS
+
+            NText {
+              text: root.screenUsageRangeDays === 1 ? root.tr("totalToday") : root.tr("totalRange")
+              color: Color.mOnSurfaceVariant
+              pointSize: Style.fontSizeXS
+            }
+
+            NText {
+              text: root.durationText(root.screenUsageTotalForRange(root.screenUsageRangeDays))
+              color: Color.mOnSurface
+              pointSize: Style.fontSizeXXL
+              font.weight: Style.fontWeightBold
+              font.family: Settings.data.ui.fontFixed
+            }
+          }
+
+          ColumnLayout {
+            Layout.fillWidth: true
+            spacing: Style.marginXXS
+
+            NText {
+              text: root.tr("appsTracked")
+              color: Color.mOnSurfaceVariant
+              pointSize: Style.fontSizeXS
+              horizontalAlignment: Text.AlignRight
+              Layout.alignment: Qt.AlignRight
+            }
+
+            NText {
+              text: String(screenUsageDetails.allApps.length)
+              color: Color.mOnSurface
+              pointSize: Style.fontSizeXXL
+              font.weight: Style.fontWeightBold
+              font.family: Settings.data.ui.fontFixed
+              horizontalAlignment: Text.AlignRight
+              Layout.alignment: Qt.AlignRight
+            }
+          }
+        }
+      }
+
+      DashboardCard {
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        color: Qt.alpha(Color.mSurface, 0.42)
+        radius: Style.radiusS
+
+        ColumnLayout {
+          anchors.fill: parent
+          anchors.margins: Style.marginM
+          spacing: Style.marginS
+
+          NText {
+            Layout.fillWidth: true
+            text: root.tr("allApps")
+            color: Color.mOnSurface
+            font.weight: Style.fontWeightSemiBold
+            elide: Text.ElideRight
+          }
+
+          Flickable {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            contentWidth: width
+            contentHeight: screenUsageDetailsColumn.implicitHeight
+            boundsBehavior: Flickable.StopAtBounds
+            clip: true
+
+            ColumnLayout {
+              id: screenUsageDetailsColumn
+              width: parent.width
+              spacing: Style.marginS
+
+              Repeater {
+                model: screenUsageDetails.allApps
+
+                ScreenUsageDetailRow {
+                  Layout.fillWidth: true
+                  appData: modelData
+                  maxSeconds: screenUsageDetails.maxAppSeconds
+                }
+              }
+            }
+          }
+
+          NText {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            visible: screenUsageDetails.allApps.length === 0
+            text: root.tr("screenUsageEmpty")
+            color: Color.mOnSurfaceVariant
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+            wrapMode: Text.WordWrap
+          }
+        }
+      }
     }
   }
 
@@ -4406,6 +5565,313 @@ Item {
               }
             }
           }
+        }
+      }
+    }
+  }
+
+  component ScreenUsagePage: Item {
+    id: screenUsagePage
+
+    readonly property var topApps: root.screenUsageTopApps(4)
+    readonly property int maxAppSeconds: root.screenUsageMaxAppSeconds(topApps)
+
+    ColumnLayout {
+      anchors.fill: parent
+      anchors.margins: Style.marginM
+      spacing: Style.marginS
+
+      RowLayout {
+        Layout.fillWidth: true
+        spacing: Style.marginS
+
+        NIcon {
+          icon: "device-desktop"
+          pointSize: Style.fontSizeXL
+          color: Color.mPrimary
+        }
+
+        ColumnLayout {
+          Layout.fillWidth: true
+          spacing: 0
+
+          NText {
+            Layout.fillWidth: true
+            text: root.tr("screenUsage")
+            color: Color.mOnSurface
+            font.weight: Style.fontWeightSemiBold
+            elide: Text.ElideRight
+          }
+
+          NText {
+            Layout.fillWidth: true
+            text: root.tr("trackedToday")
+            color: Color.mOnSurfaceVariant
+            pointSize: Style.fontSizeXS
+            elide: Text.ElideRight
+          }
+        }
+
+        NText {
+          text: root.durationText(root.screenUsageTodayTotal())
+          color: Color.mPrimary
+          pointSize: Style.fontSizeL
+          font.weight: Style.fontWeightBold
+          font.family: Settings.data.ui.fontFixed
+        }
+
+        SubmoduleButton {
+          labelText: root.tr("details")
+          targetView: "screenUsage"
+          tooltipText: root.tr("details")
+        }
+      }
+
+      DashboardCard {
+        Layout.fillWidth: true
+        Layout.preferredHeight: Math.round(76 * root.panelUnit)
+        color: Qt.alpha(Color.mSurface, 0.34)
+        radius: Style.radiusS
+
+        RowLayout {
+          anchors.fill: parent
+          anchors.margins: Style.marginS
+          spacing: Style.marginS
+
+          Repeater {
+            model: root.screenUsageWeekModel()
+
+            ColumnLayout {
+              Layout.fillWidth: true
+              Layout.fillHeight: true
+              spacing: Style.marginXXS
+
+              Item {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+
+                Rectangle {
+                  anchors.horizontalCenter: parent.horizontalCenter
+                  anchors.bottom: parent.bottom
+                  width: Math.max(14, Math.round(18 * root.panelUnit))
+                  height: Math.max(Math.round(8 * root.panelUnit), parent.height * modelData.ratio)
+                  radius: Style.radiusXS
+                  color: index === 6 ? Color.mPrimary : Qt.alpha(Color.mOnSurfaceVariant, 0.38)
+                }
+              }
+
+              NText {
+                Layout.fillWidth: true
+                text: modelData.label
+                color: index === 6 ? Color.mPrimary : Color.mOnSurfaceVariant
+                pointSize: Style.fontSizeXXS
+                horizontalAlignment: Text.AlignHCenter
+                elide: Text.ElideRight
+              }
+            }
+          }
+        }
+      }
+
+      ColumnLayout {
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        spacing: Style.marginS
+
+        NText {
+          Layout.fillWidth: true
+          text: root.tr("topApps")
+          color: Color.mOnSurface
+          font.weight: Style.fontWeightSemiBold
+          pointSize: Style.fontSizeS
+          elide: Text.ElideRight
+        }
+
+        Repeater {
+          model: screenUsagePage.topApps
+
+          ScreenUsageAppRow {
+            Layout.fillWidth: true
+            appData: modelData
+            maxSeconds: screenUsagePage.maxAppSeconds
+          }
+        }
+
+        NText {
+          Layout.fillWidth: true
+          Layout.fillHeight: true
+          visible: screenUsagePage.topApps.length === 0
+          text: root.tr("screenUsageEmpty")
+          color: Color.mOnSurfaceVariant
+          pointSize: Style.fontSizeS
+          horizontalAlignment: Text.AlignHCenter
+          verticalAlignment: Text.AlignVCenter
+          wrapMode: Text.WordWrap
+        }
+      }
+    }
+  }
+
+  component ScreenUsageAppRow: Item {
+    id: screenUsageAppRow
+
+    property var appData: null
+    property int maxSeconds: 1
+
+    Layout.preferredHeight: Math.round(34 * root.panelUnit)
+
+    ColumnLayout {
+      anchors.fill: parent
+      spacing: Style.marginXXS
+
+      RowLayout {
+        Layout.fillWidth: true
+        spacing: Style.marginS
+
+        NIcon {
+          icon: "apps"
+          pointSize: Style.fontSizeM
+          color: Color.mOnSurfaceVariant
+        }
+
+        NText {
+          Layout.fillWidth: true
+          text: screenUsageAppRow.appData?.name || "--"
+          color: Color.mOnSurface
+          pointSize: Style.fontSizeS
+          font.weight: Style.fontWeightMedium
+          elide: Text.ElideRight
+        }
+
+        NText {
+          text: root.durationText(screenUsageAppRow.appData?.seconds || 0)
+          color: Color.mOnSurfaceVariant
+          pointSize: Style.fontSizeXS
+          font.family: Settings.data.ui.fontFixed
+        }
+      }
+
+      Rectangle {
+        Layout.fillWidth: true
+        Layout.preferredHeight: Math.max(4, Math.round(5 * root.panelUnit))
+        radius: height / 2
+        color: Qt.alpha(Color.mSurface, 0.5)
+
+        Rectangle {
+          anchors.left: parent.left
+          anchors.top: parent.top
+          anchors.bottom: parent.bottom
+          width: parent.width * Math.max(0.02, Math.min(1, Number(screenUsageAppRow.appData?.seconds || 0) / Math.max(1, screenUsageAppRow.maxSeconds)))
+          radius: parent.radius
+          color: Color.mPrimary
+          opacity: 0.82
+        }
+      }
+    }
+  }
+
+  component ScreenUsageRangeButton: DashboardCard {
+    id: screenUsageRangeButton
+
+    property string labelText: ""
+    property int days: 1
+    readonly property bool selected: root.screenUsageRangeDays === days
+
+    Layout.preferredHeight: Math.round(32 * root.panelUnit)
+    color: selected ? Color.mPrimary : Qt.alpha(Color.mSurface, 0.42)
+    radius: Style.radiusS
+    border.color: selected ? Color.mPrimary : Qt.alpha(Color.mOutline, 0.18)
+
+    NText {
+      anchors.centerIn: parent
+      anchors.left: parent.left
+      anchors.right: parent.right
+      anchors.leftMargin: Style.marginS
+      anchors.rightMargin: Style.marginS
+      text: screenUsageRangeButton.labelText
+      color: screenUsageRangeButton.selected ? Color.mOnPrimary : Color.mOnSurfaceVariant
+      pointSize: Style.fontSizeXS
+      font.weight: screenUsageRangeButton.selected ? Style.fontWeightSemiBold : Style.fontWeightMedium
+      horizontalAlignment: Text.AlignHCenter
+      elide: Text.ElideRight
+    }
+
+    TapHandler {
+      onTapped: root.screenUsageRangeDays = screenUsageRangeButton.days
+    }
+  }
+
+  component ScreenUsageDetailRow: DashboardCard {
+    id: screenUsageDetailRow
+
+    property var appData: null
+    property int maxSeconds: 1
+
+    Layout.preferredHeight: Math.round(66 * root.panelUnit)
+    color: Qt.alpha(Color.mSurface, 0.34)
+    radius: Style.radiusS
+
+    ColumnLayout {
+      anchors.fill: parent
+      anchors.margins: Style.marginM
+      spacing: Style.marginS
+
+      RowLayout {
+        Layout.fillWidth: true
+        spacing: Style.marginS
+
+        NIcon {
+          icon: "apps"
+          pointSize: Style.fontSizeL
+          color: Color.mPrimary
+        }
+
+        ColumnLayout {
+          Layout.fillWidth: true
+          spacing: 0
+
+          NText {
+            Layout.fillWidth: true
+            text: screenUsageDetailRow.appData?.name || "--"
+            color: Color.mOnSurface
+            pointSize: Style.fontSizeS
+            font.weight: Style.fontWeightSemiBold
+            elide: Text.ElideRight
+          }
+
+          NText {
+            Layout.fillWidth: true
+            text: screenUsageDetailRow.appData?.title || screenUsageDetailRow.appData?.id || ""
+            visible: text !== ""
+            color: Color.mOnSurfaceVariant
+            pointSize: Style.fontSizeXXS
+            elide: Text.ElideRight
+          }
+        }
+
+        NText {
+          text: root.durationText(screenUsageDetailRow.appData?.seconds || 0)
+          color: Color.mOnSurface
+          pointSize: Style.fontSizeS
+          font.weight: Style.fontWeightSemiBold
+          font.family: Settings.data.ui.fontFixed
+        }
+      }
+
+      Rectangle {
+        Layout.fillWidth: true
+        Layout.preferredHeight: Math.max(5, Math.round(6 * root.panelUnit))
+        radius: height / 2
+        color: Qt.alpha(Color.mSurfaceVariant, 0.24)
+
+        Rectangle {
+          anchors.left: parent.left
+          anchors.top: parent.top
+          anchors.bottom: parent.bottom
+          width: parent.width * Math.max(0.025, Math.min(1, Number(screenUsageDetailRow.appData?.seconds || 0) / Math.max(1, screenUsageDetailRow.maxSeconds)))
+          radius: parent.radius
+          color: Color.mPrimary
+          opacity: 0.88
         }
       }
     }
