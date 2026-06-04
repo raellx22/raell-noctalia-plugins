@@ -16,6 +16,7 @@ Item {
   property string section: ""
   property int sectionWidgetIndex: -1
   property int sectionWidgetsCount: 0
+  property real borderPhase: 0
 
   property var cfg: pluginApi?.pluginSettings || ({})
   property var defaults: pluginApi?.manifest?.metadata?.defaultSettings || ({})
@@ -45,6 +46,13 @@ Item {
   readonly property string scrollingMode: cfg.barMediaScrollingMode ?? defaults.barMediaScrollingMode ?? "hover"
   readonly property string textColorKey: cfg.barMediaTextColor ?? defaults.barMediaTextColor ?? "none"
   readonly property color textColor: Color.resolveColorKey(textColorKey)
+  readonly property var componentStyles: cfg.componentStyles ?? ({})
+  readonly property string styleKey: "barWidget"
+  readonly property color effectiveTextColor: componentColor("text", textColorKey === "none" ? Color.mOnSurface : textColor)
+  readonly property color effectiveSubtextColor: componentColor("subtext", Color.mOnSurfaceVariant)
+  readonly property color effectiveAccentColor: componentColor("accent", Color.mPrimary)
+  readonly property color effectiveButtonBg: componentColor("buttonBackground", Color.mPrimary)
+  readonly property color effectiveButtonFg: componentColor("buttonText", Color.mOnPrimary)
   readonly property int dashboardIconSize: Style.toOdd(capsuleHeight * 0.72)
   readonly property int artSize: Style.toOdd(capsuleHeight * 0.75)
   readonly property int hoverControlSize: Style.toOdd(capsuleHeight * 0.72)
@@ -63,6 +71,57 @@ Item {
   readonly property var spectrumValues: SpectrumService.values
   readonly property real spectrumEnergy: averageSpectrum()
   readonly property real titleMeasuredWidth: Math.max(0, titleMetrics.advanceWidth)
+
+  function componentStyle() {
+    const styles = root.componentStyles || {};
+    return styles[root.styleKey] || {};
+  }
+
+  function componentColor(field, fallback) {
+    const style = root.componentStyle();
+    if (!style || style.enabled !== true)
+      return fallback;
+    const value = String(style[field] || "").trim();
+    return value !== "" ? value : fallback;
+  }
+
+  function componentBorderEnabled() {
+    const style = root.componentStyle();
+    return style && style.borderEnabled === true;
+  }
+
+  function componentBorderScope() {
+    const style = root.componentStyle();
+    const value = String(style.borderScope || "all");
+    return value === "container" || value === "children" ? value : "all";
+  }
+
+  function componentBorderVisible() {
+    if (!root.componentBorderEnabled())
+      return false;
+    return root.componentBorderScope() !== "children";
+  }
+
+  function componentBorderColors() {
+    const style = root.componentStyle();
+    if (!style || String(style.borderColorMode || "auto") !== "custom")
+      return [Color.mPrimary, Color.mSecondary, Color.mTertiary, Color.mError];
+
+    const source = [
+      style.borderColor1,
+      style.borderColor2,
+      style.borderColor3,
+      style.borderColor4,
+      style.borderColor5
+    ];
+    const count = Math.max(3, Math.min(5, Number(style.borderColorCount || 3)));
+    const colors = [];
+    for (let i = 0; i < count; i++) {
+      const value = String(source[i] || "").trim();
+      colors.push(value !== "" ? value : root.componentColor("accent", Color.mPrimary));
+    }
+    return colors;
+  }
 
   function averageSpectrum() {
     const values = root.spectrumValues;
@@ -134,6 +193,14 @@ Item {
     }
   }
 
+  NumberAnimation on borderPhase {
+    running: root.componentBorderVisible() && root.componentStyle().borderAnimation !== "static"
+    from: 0
+    to: 1000
+    duration: 60000
+    loops: Animation.Infinite
+  }
+
   Rectangle {
     id: container
 
@@ -142,9 +209,9 @@ Item {
     width: Style.toOdd(root.isVertical ? root.capsuleHeight : root.contentWidth)
     height: Style.toOdd(root.capsuleHeight)
     radius: Style.radiusL
-    color: root.needsSpectrum ? Qt.alpha(Color.mSurfaceVariant, 0.52 + root.spectrumEnergy * 0.18) : Style.capsuleColor
-    border.color: root.needsSpectrum ? Qt.alpha(Color.mPrimary, 0.22 + root.spectrumEnergy * 0.46) : Style.capsuleBorderColor
-    border.width: Style.capsuleBorderWidth
+    color: root.componentColor("background", root.needsSpectrum ? Qt.alpha(Color.mSurfaceVariant, 0.52 + root.spectrumEnergy * 0.18) : Style.capsuleColor)
+    border.color: root.componentBorderVisible() ? "transparent" : root.componentColor("accent", root.needsSpectrum ? Qt.alpha(root.effectiveAccentColor, 0.22 + root.spectrumEnergy * 0.46) : Style.capsuleBorderColor)
+    border.width: root.componentBorderVisible() ? 0 : Style.capsuleBorderWidth
     clip: true
 
     Behavior on width {
@@ -179,9 +246,93 @@ Item {
       radius: parent.radius
       color: "transparent"
       border.width: Math.max(1, Math.round(1 + root.spectrumEnergy * 2))
-      border.color: Qt.alpha(Color.mPrimary, 0.14 + root.spectrumEnergy * 0.34)
+      border.color: Qt.alpha(root.effectiveAccentColor, 0.14 + root.spectrumEnergy * 0.34)
       opacity: 0.9
       z: 1
+    }
+
+    Canvas {
+      id: componentBorderCanvas
+
+      anchors.fill: parent
+      visible: root.componentBorderVisible()
+      opacity: 0.86
+      antialiasing: true
+      z: 3
+
+      readonly property string animation: String(root.componentStyle().borderAnimation || "static")
+      readonly property real animationSpeed: Math.max(0.15, Math.min(3, Number(root.componentStyle().borderSpeed || 1)))
+      readonly property real borderWidth: Math.max(1, Math.round(Number(root.componentStyle().borderWidth || 2)))
+      readonly property var borderColors: root.componentBorderColors()
+      readonly property bool flow: animation === "flow" || animation === "flowEase" || animation === "spark" || animation === "reactiveFlow" || animation === "reactiveSpark"
+      readonly property bool reactive: animation.indexOf("reactive") === 0
+      readonly property real phase: root.borderPhase
+
+      onAnimationChanged: requestPaint()
+      onAnimationSpeedChanged: requestPaint()
+      onBorderColorsChanged: requestPaint()
+      onBorderWidthChanged: requestPaint()
+      onPhaseChanged: requestPaint()
+      onVisibleChanged: requestPaint()
+      onWidthChanged: requestPaint()
+      onHeightChanged: requestPaint()
+
+      function rgba(c, alpha) {
+        const color = typeof c === "string" ? Qt.color(c) : c;
+        return "rgba(" + Math.round(color.r * 255) + "," + Math.round(color.g * 255) + "," + Math.round(color.b * 255) + "," + alpha + ")";
+      }
+
+      function roundedRect(ctx, x, y, w, h, r) {
+        const rr = Math.min(r, w / 2, h / 2);
+        ctx.beginPath();
+        ctx.moveTo(x + rr, y);
+        ctx.lineTo(x + w - rr, y);
+        ctx.quadraticCurveTo(x + w, y, x + w, y + rr);
+        ctx.lineTo(x + w, y + h - rr);
+        ctx.quadraticCurveTo(x + w, y + h, x + w - rr, y + h);
+        ctx.lineTo(x + rr, y + h);
+        ctx.quadraticCurveTo(x, y + h, x, y + h - rr);
+        ctx.lineTo(x, y + rr);
+        ctx.quadraticCurveTo(x, y, x + rr, y);
+      }
+
+      onPaint: {
+        const ctx = getContext("2d");
+        ctx.clearRect(0, 0, width, height);
+        if (!visible || width <= 0 || height <= 0)
+          return;
+
+        const colors = borderColors && borderColors.length > 0 ? borderColors : [Color.mPrimary];
+        const lineWidth = borderWidth;
+        const inset = lineWidth / 2;
+        const energy = reactive ? root.spectrumEnergy : 0;
+        const alpha = reactive ? Math.max(0.48, Math.min(0.94, 0.48 + energy * 0.46)) : 0.86;
+        const raw = phase * (flow ? 0.035 : 0.16) * animationSpeed;
+        const eased = raw + Math.sin(raw * 1.6) * 0.42;
+        const p = animation === "flowEase" ? eased : raw;
+
+        if (flow && colors.length > 1) {
+          const angle = p % (Math.PI * 2);
+          const cx = width / 2;
+          const cy = height / 2;
+          const dx = Math.cos(angle) * width / 2;
+          const dy = Math.sin(angle) * height / 2;
+          const gradient = ctx.createLinearGradient(cx - dx, cy - dy, cx + dx, cy + dy);
+          for (let i = 0; i < colors.length; i++)
+            gradient.addColorStop(i / Math.max(1, colors.length - 1), rgba(colors[i], alpha));
+          ctx.strokeStyle = gradient;
+        } else if ((animation === "fade" || animation === "reactivePulse") && colors.length > 1) {
+          const index = Math.floor(Math.abs(p)) % colors.length;
+          ctx.strokeStyle = rgba(colors[index], alpha);
+        } else {
+          ctx.strokeStyle = rgba(colors[0], alpha);
+        }
+
+        ctx.lineWidth = lineWidth;
+        animation === "reactivePulse" ? ctx.setLineDash([Math.max(8, lineWidth * 4), Math.max(5, lineWidth * 2)]) : ctx.setLineDash([]);
+        roundedRect(ctx, inset, inset, width - lineWidth, height - lineWidth, Math.max(0, Style.radiusL - lineWidth / 2));
+        ctx.stroke();
+      }
     }
 
     RowLayout {
@@ -202,7 +353,7 @@ Item {
           anchors.centerIn: parent
           icon: root.dashboardIcon
           pointSize: Style.fontSizeL
-          color: Color.mOnSurface
+          color: root.effectiveTextColor
         }
       }
 
@@ -241,7 +392,7 @@ Item {
             anchors.centerIn: parent
             icon: "music"
             pointSize: Style.fontSizeL
-            color: Color.mOnSurface
+            color: root.effectiveTextColor
           }
         }
 
@@ -267,7 +418,7 @@ Item {
           }
 
           NText {
-            color: root.textColor
+            color: root.effectiveTextColor
             pointSize: root.barFontSize
             elide: Text.ElideNone
           }
@@ -304,7 +455,7 @@ Item {
         anchors.centerIn: parent
         icon: "music"
         pointSize: Style.fontSizeL
-        color: Color.mOnSurface
+        color: root.effectiveTextColor
       }
     }
 
@@ -313,7 +464,7 @@ Item {
       anchors.centerIn: parent
       icon: root.dashboardIcon
       pointSize: Style.fontSizeXL
-      color: Color.mOnSurface
+      color: root.effectiveTextColor
       z: 2
     }
   }
@@ -376,11 +527,11 @@ Item {
       enabled: MediaService.canGoPrevious
       tooltipText: pluginApi?.tr("bar.previous")
       colorBg: Qt.alpha(Color.mSurface, 0.42)
-      colorBgHover: Color.mPrimary
+      colorBgHover: root.effectiveButtonBg
       colorFg: Color.mOnSurface
-      colorFgHover: Color.mOnPrimary
+      colorFgHover: root.effectiveButtonFg
       colorBorder: Qt.alpha(Color.mOutline, 0.16)
-      colorBorderHover: Color.mPrimary
+      colorBorderHover: root.effectiveButtonBg
       onClicked: MediaService.previous()
     }
 
@@ -389,12 +540,12 @@ Item {
       baseSize: root.hoverControlSize
       enabled: root.hasPlayer
       tooltipText: MediaService.isPlaying ? pluginApi?.tr("bar.pause") : pluginApi?.tr("bar.play")
-      colorBg: Qt.alpha(Color.mPrimary, 0.22)
-      colorBgHover: Color.mPrimary
+      colorBg: Qt.alpha(root.effectiveButtonBg, 0.22)
+      colorBgHover: root.effectiveButtonBg
       colorFg: Color.mOnSurface
-      colorFgHover: Color.mOnPrimary
-      colorBorder: Qt.alpha(Color.mPrimary, 0.42)
-      colorBorderHover: Color.mPrimary
+      colorFgHover: root.effectiveButtonFg
+      colorBorder: Qt.alpha(root.effectiveButtonBg, 0.42)
+      colorBorderHover: root.effectiveButtonBg
       onClicked: MediaService.playPause()
     }
 
@@ -404,11 +555,11 @@ Item {
       enabled: MediaService.canGoNext
       tooltipText: pluginApi?.tr("bar.next")
       colorBg: Qt.alpha(Color.mSurface, 0.42)
-      colorBgHover: Color.mPrimary
+      colorBgHover: root.effectiveButtonBg
       colorFg: Color.mOnSurface
-      colorFgHover: Color.mOnPrimary
+      colorFgHover: root.effectiveButtonFg
       colorBorder: Qt.alpha(Color.mOutline, 0.16)
-      colorBorderHover: Color.mPrimary
+      colorBorderHover: root.effectiveButtonBg
       onClicked: MediaService.next()
     }
   }

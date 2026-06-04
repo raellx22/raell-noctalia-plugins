@@ -27,6 +27,27 @@ ColumnLayout {
   property string editProfileDanceGifPath: cfg.profileDanceGifPath ?? defaults.profileDanceGifPath ?? ""
   property bool editShowProfileDanceGif: cfg.showProfileDanceGif ?? defaults.showProfileDanceGif ?? true
   property bool editShowProfileWallpaper: cfg.showProfileWallpaper ?? defaults.showProfileWallpaper ?? true
+  property string editProfileCoverMode: cfg.profileCoverMode ?? defaults.profileCoverMode ?? (editShowProfileWallpaper ? "auto" : "none")
+  property string editProfileCoverPath: cfg.profileCoverPath ?? defaults.profileCoverPath ?? ""
+  property string editProfileCoverFolder: cfg.profileCoverFolder ?? defaults.profileCoverFolder ?? ""
+  property bool editProfileCoverOverlayEnabled: cfg.profileCoverOverlayEnabled ?? defaults.profileCoverOverlayEnabled ?? true
+  property real editProfileCoverOverlay: cfg.profileCoverOverlay ?? defaults.profileCoverOverlay ?? 0.58
+  property bool editProfileCoverBlurEnabled: cfg.profileCoverBlurEnabled ?? defaults.profileCoverBlurEnabled ?? false
+  property real editProfileCoverBlur: cfg.profileCoverBlur ?? defaults.profileCoverBlur ?? 0
+  property bool editProfileCoverBorder: cfg.profileCoverBorder ?? defaults.profileCoverBorder ?? true
+  property real editProfileCoverBorderWidth: cfg.profileCoverBorderWidth ?? defaults.profileCoverBorderWidth ?? 2
+  property string editProfileCoverBorderEffect: cfg.profileCoverBorderEffect ?? defaults.profileCoverBorderEffect ?? "primary"
+  property string editProfileCoverBorderColorMode: cfg.profileCoverBorderColorMode ?? defaults.profileCoverBorderColorMode ?? "auto"
+  property string editProfileCoverBorderAnimation: cfg.profileCoverBorderAnimation ?? defaults.profileCoverBorderAnimation ?? "static"
+  property real editProfileCoverBorderSpeed: cfg.profileCoverBorderSpeed ?? defaults.profileCoverBorderSpeed ?? 1
+  property int editProfileCoverBorderColorCount: cfg.profileCoverBorderColorCount ?? defaults.profileCoverBorderColorCount ?? 3
+  property color editProfileCoverBorderColor1: cfg.profileCoverBorderColor1 ?? defaults.profileCoverBorderColor1 ?? "#fff59b"
+  property color editProfileCoverBorderColor2: cfg.profileCoverBorderColor2 ?? defaults.profileCoverBorderColor2 ?? "#8bd5ff"
+  property color editProfileCoverBorderColor3: cfg.profileCoverBorderColor3 ?? defaults.profileCoverBorderColor3 ?? "#cba6f7"
+  property color editProfileCoverBorderColor4: cfg.profileCoverBorderColor4 ?? defaults.profileCoverBorderColor4 ?? "#f38ba8"
+  property color editProfileCoverBorderColor5: cfg.profileCoverBorderColor5 ?? defaults.profileCoverBorderColor5 ?? "#a6e3a1"
+  property var editComponentStyles: Object.assign({}, cfg.componentStyles ?? defaults.componentStyles ?? ({}))
+  property string editComponentStyleTarget: "calendar"
   property bool editShowBarMediaInfo: cfg.showBarMediaInfo ?? defaults.showBarMediaInfo ?? true
   property bool editBarMediaShowWhenPaused: cfg.barMediaShowWhenPaused ?? defaults.barMediaShowWhenPaused ?? false
   property bool editBarMediaShowAlbumArt: cfg.barMediaShowAlbumArt ?? defaults.barMediaShowAlbumArt ?? true
@@ -45,8 +66,68 @@ ColumnLayout {
   property bool editShowRecordingCard: cfg.showRecordingCard ?? defaults.showRecordingCard ?? true
   property string editIconName: cfg.iconName ?? defaults.iconName ?? "layout-dashboard"
   property string pendingImageTarget: ""
+  property int settingsTab: 0
 
   spacing: Style.marginM
+
+  NTabBar {
+    Layout.fillWidth: true
+    currentIndex: root.settingsTab
+    distributeEvenly: true
+
+    NTabButton {
+      text: pluginApi?.tr("settings.tabPanel")
+      icon: "layout-dashboard"
+      tabIndex: 0
+      checked: root.settingsTab === 0
+      onClicked: root.settingsTab = 0
+    }
+
+    NTabButton {
+      text: pluginApi?.tr("settings.tabProfile")
+      icon: "user"
+      tabIndex: 1
+      checked: root.settingsTab === 1
+      onClicked: root.settingsTab = 1
+    }
+
+    NTabButton {
+      text: pluginApi?.tr("settings.tabEffects")
+      icon: "sparkles"
+      tabIndex: 2
+      checked: root.settingsTab === 2
+      onClicked: root.settingsTab = 2
+    }
+
+    NTabButton {
+      text: pluginApi?.tr("settings.tabBar")
+      icon: "layout-navbar"
+      tabIndex: 3
+      checked: root.settingsTab === 3
+      onClicked: root.settingsTab = 3
+    }
+
+    NTabButton {
+      text: pluginApi?.tr("settings.tabSections")
+      icon: "layout-grid"
+      tabIndex: 4
+      checked: root.settingsTab === 4
+      onClicked: root.settingsTab = 4
+    }
+
+    NTabButton {
+      text: pluginApi?.tr("settings.tabColors")
+      icon: "palette"
+      tabIndex: 5
+      checked: root.settingsTab === 5
+      onClicked: root.settingsTab = 5
+    }
+  }
+
+  ColumnLayout {
+    Layout.fillWidth: true
+    visible: root.settingsTab === 0
+    spacing: Style.marginM
 
   NText {
     text: pluginApi?.tr("settings.panelBehavior")
@@ -139,11 +220,12 @@ ColumnLayout {
     }
   }
 
-  NDivider {
-    Layout.fillWidth: true
-    Layout.topMargin: Style.marginM
-    Layout.bottomMargin: Style.marginM
   }
+
+  ColumnLayout {
+    Layout.fillWidth: true
+    visible: root.settingsTab === 1
+    spacing: Style.marginM
 
   NText {
     text: pluginApi?.tr("settings.appearance")
@@ -169,8 +251,262 @@ ColumnLayout {
     label: pluginApi?.tr("settings.showProfileWallpaper")
     description: pluginApi?.tr("settings.showProfileWallpaperDesc")
     checked: root.editShowProfileWallpaper
-    onToggled: checked => root.editShowProfileWallpaper = checked
+    onToggled: checked => {
+                 root.editShowProfileWallpaper = checked;
+                 if (!checked)
+                   root.editProfileCoverMode = "none";
+                 else if (root.editProfileCoverMode === "none")
+                   root.editProfileCoverMode = "auto";
+               }
     defaultValue: defaults.showProfileWallpaper ?? true
+  }
+
+  NComboBox {
+    Layout.fillWidth: true
+    label: pluginApi?.tr("settings.profileCoverMode")
+    description: pluginApi?.tr("settings.profileCoverModeDesc")
+    model: [
+      { "key": "auto", "name": pluginApi?.tr("settings.profileCoverModeAuto") },
+      { "key": "custom", "name": pluginApi?.tr("settings.profileCoverModeCustom") },
+      { "key": "random", "name": pluginApi?.tr("settings.profileCoverModeRandom") },
+      { "key": "none", "name": pluginApi?.tr("settings.profileCoverModeNone") }
+    ]
+    currentKey: root.editProfileCoverMode
+    onSelected: key => {
+                  root.editProfileCoverMode = key;
+                  root.editShowProfileWallpaper = key !== "none";
+                }
+    defaultValue: defaults.profileCoverMode ?? "auto"
+  }
+
+  NTextInputButton {
+    Layout.fillWidth: true
+    visible: root.editProfileCoverMode === "custom"
+    label: pluginApi?.tr("settings.profileCoverPath")
+    description: pluginApi?.tr("settings.profileCoverPathDesc")
+    placeholderText: "~/Pictures/cover.gif"
+    text: root.editProfileCoverPath
+    buttonIcon: "photo"
+    buttonTooltip: pluginApi?.tr("settings.chooseImageFile")
+    onInputTextChanged: text => root.editProfileCoverPath = text
+    onButtonClicked: root.openImagePicker("cover")
+  }
+
+  NTextInputButton {
+    Layout.fillWidth: true
+    visible: root.editProfileCoverMode === "random"
+    label: pluginApi?.tr("settings.profileCoverFolder")
+    description: pluginApi?.tr("settings.profileCoverFolderDesc")
+    placeholderText: "~/Pictures/Wallpapers"
+    text: root.editProfileCoverFolder
+    buttonIcon: "folder"
+    buttonTooltip: pluginApi?.tr("settings.chooseFolder")
+    onInputTextChanged: text => root.editProfileCoverFolder = text
+    onButtonClicked: root.openImagePicker("coverFolder")
+  }
+
+  NToggle {
+    Layout.fillWidth: true
+    visible: root.editProfileCoverMode !== "none"
+    label: pluginApi?.tr("settings.profileCoverOverlayEnabled")
+    description: pluginApi?.tr("settings.profileCoverOverlayEnabledDesc")
+    checked: root.editProfileCoverOverlayEnabled
+    onToggled: checked => root.editProfileCoverOverlayEnabled = checked
+    defaultValue: defaults.profileCoverOverlayEnabled ?? true
+  }
+
+  ColumnLayout {
+    Layout.fillWidth: true
+    visible: root.editProfileCoverMode !== "none" && root.editProfileCoverOverlayEnabled
+    spacing: Style.marginS
+
+    NLabel {
+      label: pluginApi?.tr("settings.profileCoverOverlay") + ": " + Math.round(root.editProfileCoverOverlay * 100) + "%"
+      description: pluginApi?.tr("settings.profileCoverOverlayDesc")
+    }
+
+    NSlider {
+      Layout.fillWidth: true
+      from: 0
+      to: 0.82
+      stepSize: 0.01
+      value: root.editProfileCoverOverlay
+      onMoved: root.editProfileCoverOverlay = value
+    }
+  }
+
+  NToggle {
+    Layout.fillWidth: true
+    visible: root.editProfileCoverMode !== "none"
+    label: pluginApi?.tr("settings.profileCoverBlurEnabled")
+    description: pluginApi?.tr("settings.profileCoverBlurEnabledDesc")
+    checked: root.editProfileCoverBlurEnabled
+    onToggled: checked => root.editProfileCoverBlurEnabled = checked
+    defaultValue: defaults.profileCoverBlurEnabled ?? false
+  }
+
+  ColumnLayout {
+    Layout.fillWidth: true
+    visible: root.editProfileCoverMode !== "none" && root.editProfileCoverBlurEnabled
+    spacing: Style.marginS
+
+    NLabel {
+      label: pluginApi?.tr("settings.profileCoverBlur") + ": " + Math.round(root.editProfileCoverBlur * 100) + "%"
+      description: pluginApi?.tr("settings.profileCoverBlurDesc")
+    }
+
+    NSlider {
+      Layout.fillWidth: true
+      from: 0
+      to: 1
+      stepSize: 0.01
+      value: root.editProfileCoverBlur
+      onMoved: root.editProfileCoverBlur = value
+    }
+  }
+
+  NToggle {
+    Layout.fillWidth: true
+    visible: root.editProfileCoverMode !== "none"
+    label: pluginApi?.tr("settings.profileCoverBorder")
+    description: pluginApi?.tr("settings.profileCoverBorderDesc")
+    checked: root.editProfileCoverBorder
+    onToggled: checked => root.editProfileCoverBorder = checked
+    defaultValue: defaults.profileCoverBorder ?? true
+  }
+
+  ColumnLayout {
+    Layout.fillWidth: true
+    visible: root.editProfileCoverMode !== "none" && root.editProfileCoverBorder
+    spacing: Style.marginS
+
+    NLabel {
+      label: pluginApi?.tr("settings.profileCoverBorderWidth") + ": " + root.editProfileCoverBorderWidth.toFixed(1) + "px"
+      description: pluginApi?.tr("settings.profileCoverBorderWidthDesc")
+    }
+
+    NSlider {
+      Layout.fillWidth: true
+      from: 1
+      to: 8
+      stepSize: 0.5
+      value: root.editProfileCoverBorderWidth
+      onMoved: root.editProfileCoverBorderWidth = value
+    }
+  }
+
+  NComboBox {
+    Layout.fillWidth: true
+    visible: root.editProfileCoverMode !== "none" && root.editProfileCoverBorder
+    label: pluginApi?.tr("settings.profileCoverBorderColorMode")
+    description: pluginApi?.tr("settings.profileCoverBorderColorModeDesc")
+    model: [
+      { "key": "auto", "name": pluginApi?.tr("settings.profileCoverBorderAutoColors") },
+      { "key": "custom", "name": pluginApi?.tr("settings.profileCoverBorderCustomColors") }
+    ]
+    currentKey: root.editProfileCoverBorderColorMode
+    onSelected: key => root.editProfileCoverBorderColorMode = key
+    defaultValue: defaults.profileCoverBorderColorMode ?? "auto"
+  }
+
+  ColumnLayout {
+    Layout.fillWidth: true
+    visible: root.editProfileCoverMode !== "none" && root.editProfileCoverBorder && root.editProfileCoverBorderColorMode === "custom"
+    spacing: Style.marginS
+
+    NLabel {
+      label: pluginApi?.tr("settings.profileCoverBorderColorCount") + ": " + root.editProfileCoverBorderColorCount
+      description: pluginApi?.tr("settings.profileCoverBorderColorCountDesc")
+    }
+
+    NSlider {
+      Layout.fillWidth: true
+      from: 3
+      to: 5
+      stepSize: 1
+      value: root.editProfileCoverBorderColorCount
+      onMoved: root.editProfileCoverBorderColorCount = Math.round(value)
+    }
+
+    RowLayout {
+      Layout.fillWidth: true
+      spacing: Style.marginS
+
+      NColorPicker {
+        Layout.fillWidth: true
+        selectedColor: root.editProfileCoverBorderColor1
+        onColorSelected: color => root.editProfileCoverBorderColor1 = color
+      }
+      NColorPicker {
+        Layout.fillWidth: true
+        selectedColor: root.editProfileCoverBorderColor2
+        onColorSelected: color => root.editProfileCoverBorderColor2 = color
+      }
+      NColorPicker {
+        Layout.fillWidth: true
+        selectedColor: root.editProfileCoverBorderColor3
+        onColorSelected: color => root.editProfileCoverBorderColor3 = color
+      }
+    }
+
+    RowLayout {
+      Layout.fillWidth: true
+      visible: root.editProfileCoverBorderColorCount > 3
+      spacing: Style.marginS
+
+      NColorPicker {
+        Layout.fillWidth: true
+        selectedColor: root.editProfileCoverBorderColor4
+        onColorSelected: color => root.editProfileCoverBorderColor4 = color
+      }
+      NColorPicker {
+        Layout.fillWidth: true
+        visible: root.editProfileCoverBorderColorCount > 4
+        selectedColor: root.editProfileCoverBorderColor5
+        onColorSelected: color => root.editProfileCoverBorderColor5 = color
+      }
+    }
+  }
+
+  NComboBox {
+    Layout.fillWidth: true
+    visible: root.editProfileCoverMode !== "none" && root.editProfileCoverBorder
+    label: pluginApi?.tr("settings.profileCoverBorderAnimation")
+    description: pluginApi?.tr("settings.profileCoverBorderAnimationDesc")
+    model: [
+      { "key": "static", "name": pluginApi?.tr("settings.profileCoverBorderStatic") },
+      { "key": "fade", "name": pluginApi?.tr("settings.profileCoverBorderFade") },
+      { "key": "flow", "name": pluginApi?.tr("settings.profileCoverBorderFlow") },
+      { "key": "flowEase", "name": pluginApi?.tr("settings.profileCoverBorderFlowEase") },
+      { "key": "spark", "name": pluginApi?.tr("settings.profileCoverBorderSpark") },
+      { "key": "pulse", "name": pluginApi?.tr("settings.profileCoverBorderPulse") },
+      { "key": "reactivePulse", "name": pluginApi?.tr("settings.profileCoverBorderReactivePulse") },
+      { "key": "reactiveFlow", "name": pluginApi?.tr("settings.profileCoverBorderReactiveFlow") },
+      { "key": "reactiveSpark", "name": pluginApi?.tr("settings.profileCoverBorderReactiveSpark") }
+    ]
+    currentKey: root.editProfileCoverBorderAnimation
+    onSelected: key => root.editProfileCoverBorderAnimation = key
+    defaultValue: defaults.profileCoverBorderAnimation ?? "static"
+  }
+
+  ColumnLayout {
+    Layout.fillWidth: true
+    visible: root.editProfileCoverMode !== "none" && root.editProfileCoverBorder && root.editProfileCoverBorderAnimation !== "static"
+    spacing: Style.marginS
+
+    NLabel {
+      label: pluginApi?.tr("settings.profileCoverBorderSpeed") + ": " + root.editProfileCoverBorderSpeed.toFixed(2) + "x"
+      description: pluginApi?.tr("settings.profileCoverBorderSpeedDesc")
+    }
+
+    NSlider {
+      Layout.fillWidth: true
+      from: 0.15
+      to: 3
+      stepSize: 0.05
+      value: root.editProfileCoverBorderSpeed
+      onMoved: root.editProfileCoverBorderSpeed = value
+    }
   }
 
   NComboBox {
@@ -220,11 +556,12 @@ ColumnLayout {
     onTextChanged: root.editIconName = text
   }
 
-  NDivider {
-    Layout.fillWidth: true
-    Layout.topMargin: Style.marginM
-    Layout.bottomMargin: Style.marginM
   }
+
+  ColumnLayout {
+    Layout.fillWidth: true
+    visible: root.settingsTab === 2
+    spacing: Style.marginM
 
   NText {
     text: pluginApi?.tr("settings.musicReactivity")
@@ -407,11 +744,12 @@ ColumnLayout {
     defaultValue: defaults.showProfileDanceGif ?? true
   }
 
-  NDivider {
-    Layout.fillWidth: true
-    Layout.topMargin: Style.marginS
-    Layout.bottomMargin: Style.marginS
   }
+
+  ColumnLayout {
+    Layout.fillWidth: true
+    visible: root.settingsTab === 3
+    spacing: Style.marginM
 
   NLabel {
     Layout.fillWidth: true
@@ -587,11 +925,12 @@ ColumnLayout {
     defaultValue: defaults.barMediaTextColor ?? "none"
   }
 
-  NDivider {
-    Layout.fillWidth: true
-    Layout.topMargin: Style.marginM
-    Layout.bottomMargin: Style.marginM
   }
+
+  ColumnLayout {
+    Layout.fillWidth: true
+    visible: root.settingsTab === 4
+    spacing: Style.marginM
 
   NText {
     text: pluginApi?.tr("settings.sections")
@@ -627,6 +966,357 @@ ColumnLayout {
     checked: root.editShowRecordingCard
     onToggled: checked => root.editShowRecordingCard = checked
   }
+  }
+
+  ColumnLayout {
+    Layout.fillWidth: true
+    visible: root.settingsTab === 5
+    spacing: Style.marginM
+
+    NText {
+      text: pluginApi?.tr("settings.componentColors")
+      pointSize: Style.fontSizeM
+      font.weight: Style.fontWeightBold
+      color: Color.mOnSurface
+    }
+
+    NLabel {
+      Layout.fillWidth: true
+      label: pluginApi?.tr("settings.componentColorsIntro")
+      description: pluginApi?.tr("settings.componentColorsIntroDesc")
+    }
+
+    NComboBox {
+      Layout.fillWidth: true
+      label: pluginApi?.tr("settings.componentStyleTarget")
+      description: pluginApi?.tr("settings.componentStyleTargetDesc")
+      model: [
+        { "key": "profile", "name": pluginApi?.tr("settings.componentProfile") },
+        { "key": "quickActions", "name": pluginApi?.tr("settings.componentQuickActions") },
+        { "key": "recording", "name": pluginApi?.tr("settings.componentRecording") },
+        { "key": "performance", "name": pluginApi?.tr("settings.componentPerformance") },
+        { "key": "systemControls", "name": pluginApi?.tr("settings.componentSystemControls") },
+        { "key": "notifications", "name": pluginApi?.tr("settings.componentNotifications") },
+        { "key": "media", "name": pluginApi?.tr("settings.componentMedia") },
+        { "key": "calendar", "name": pluginApi?.tr("settings.componentCalendar") },
+        { "key": "screenUsage", "name": pluginApi?.tr("settings.componentScreenUsage") },
+        { "key": "barWidget", "name": pluginApi?.tr("settings.componentBarWidget") }
+      ]
+      currentKey: root.editComponentStyleTarget
+      onSelected: key => root.editComponentStyleTarget = key
+      defaultValue: "calendar"
+    }
+
+    NToggle {
+      Layout.fillWidth: true
+      label: pluginApi?.tr("settings.componentStyleEnabled")
+      description: pluginApi?.tr("settings.componentStyleEnabledDesc")
+      checked: root.componentStyleValue("enabled", false)
+      onToggled: checked => root.setComponentStyleValue("enabled", checked)
+      defaultValue: false
+    }
+
+    RowLayout {
+      Layout.fillWidth: true
+      spacing: Style.marginS
+      enabled: root.componentStyleValue("enabled", false)
+      opacity: enabled ? 1 : 0.5
+
+      NLabel {
+        Layout.fillWidth: true
+        label: pluginApi?.tr("settings.componentBackground")
+        description: pluginApi?.tr("settings.componentBackgroundDesc")
+      }
+
+      NColorPicker {
+        Layout.minimumWidth: 180
+        selectedColor: root.componentStyleColor("background", Color.mSurfaceVariant)
+        onColorSelected: color => root.setComponentStyleValue("background", color.toString())
+      }
+    }
+
+    RowLayout {
+      Layout.fillWidth: true
+      spacing: Style.marginS
+      enabled: root.componentStyleValue("enabled", false)
+      opacity: enabled ? 1 : 0.5
+
+      NLabel {
+        Layout.fillWidth: true
+        label: pluginApi?.tr("settings.componentText")
+        description: pluginApi?.tr("settings.componentTextDesc")
+      }
+
+      NColorPicker {
+        Layout.minimumWidth: 180
+        selectedColor: root.componentStyleColor("text", Color.mOnSurface)
+        onColorSelected: color => root.setComponentStyleValue("text", color.toString())
+      }
+    }
+
+    RowLayout {
+      Layout.fillWidth: true
+      spacing: Style.marginS
+      enabled: root.componentStyleValue("enabled", false)
+      opacity: enabled ? 1 : 0.5
+
+      NLabel {
+        Layout.fillWidth: true
+        label: pluginApi?.tr("settings.componentSubtext")
+        description: pluginApi?.tr("settings.componentSubtextDesc")
+      }
+
+      NColorPicker {
+        Layout.minimumWidth: 180
+        selectedColor: root.componentStyleColor("subtext", Color.mOnSurfaceVariant)
+        onColorSelected: color => root.setComponentStyleValue("subtext", color.toString())
+      }
+    }
+
+    RowLayout {
+      Layout.fillWidth: true
+      spacing: Style.marginS
+      enabled: root.componentStyleValue("enabled", false)
+      opacity: enabled ? 1 : 0.5
+
+      NLabel {
+        Layout.fillWidth: true
+        label: pluginApi?.tr("settings.componentAccent")
+        description: pluginApi?.tr("settings.componentAccentDesc")
+      }
+
+      NColorPicker {
+        Layout.minimumWidth: 180
+        selectedColor: root.componentStyleColor("accent", Color.mPrimary)
+        onColorSelected: color => root.setComponentStyleValue("accent", color.toString())
+      }
+    }
+
+    RowLayout {
+      Layout.fillWidth: true
+      spacing: Style.marginS
+      enabled: root.componentStyleValue("enabled", false)
+      opacity: enabled ? 1 : 0.5
+
+      NLabel {
+        Layout.fillWidth: true
+        label: pluginApi?.tr("settings.componentButtonBackground")
+        description: pluginApi?.tr("settings.componentButtonBackgroundDesc")
+      }
+
+      NColorPicker {
+        Layout.minimumWidth: 180
+        selectedColor: root.componentStyleColor("buttonBackground", Color.mPrimary)
+        onColorSelected: color => root.setComponentStyleValue("buttonBackground", color.toString())
+      }
+    }
+
+    RowLayout {
+      Layout.fillWidth: true
+      spacing: Style.marginS
+      enabled: root.componentStyleValue("enabled", false)
+      opacity: enabled ? 1 : 0.5
+
+      NLabel {
+        Layout.fillWidth: true
+        label: pluginApi?.tr("settings.componentButtonText")
+        description: pluginApi?.tr("settings.componentButtonTextDesc")
+      }
+
+      NColorPicker {
+        Layout.minimumWidth: 180
+        selectedColor: root.componentStyleColor("buttonText", Color.mOnPrimary)
+        onColorSelected: color => root.setComponentStyleValue("buttonText", color.toString())
+      }
+    }
+
+    NText {
+      text: pluginApi?.tr("settings.componentBorder")
+      pointSize: Style.fontSizeM
+      font.weight: Style.fontWeightBold
+      color: Color.mOnSurface
+    }
+
+    NToggle {
+      Layout.fillWidth: true
+      label: pluginApi?.tr("settings.componentBorderEnabled")
+      description: pluginApi?.tr("settings.componentBorderEnabledDesc")
+      checked: root.componentStyleValue("borderEnabled", false)
+      onToggled: checked => root.setComponentStyleValue("borderEnabled", checked)
+      defaultValue: false
+    }
+
+    ColumnLayout {
+      Layout.fillWidth: true
+      visible: root.componentStyleValue("borderEnabled", false)
+      spacing: Style.marginS
+
+      NLabel {
+        label: pluginApi?.tr("settings.componentBorderWidth") + ": " + Number(root.componentStyleValue("borderWidth", 2)).toFixed(1) + "px"
+        description: pluginApi?.tr("settings.componentBorderWidthDesc")
+      }
+
+      NSlider {
+        Layout.fillWidth: true
+        from: 1
+        to: 8
+        stepSize: 0.5
+        value: Number(root.componentStyleValue("borderWidth", 2))
+        onMoved: root.setComponentStyleValue("borderWidth", value)
+      }
+    }
+
+    NComboBox {
+      Layout.fillWidth: true
+      visible: root.componentStyleValue("borderEnabled", false)
+      label: pluginApi?.tr("settings.componentBorderScope")
+      description: pluginApi?.tr("settings.componentBorderScopeDesc")
+      model: [
+        { "key": "all", "name": pluginApi?.tr("settings.componentBorderScopeAll") },
+        { "key": "container", "name": pluginApi?.tr("settings.componentBorderScopeContainer") },
+        { "key": "children", "name": pluginApi?.tr("settings.componentBorderScopeChildren") }
+      ]
+      currentKey: String(root.componentStyleValue("borderScope", "all"))
+      onSelected: key => root.setComponentStyleValue("borderScope", key)
+      defaultValue: "all"
+    }
+
+    NComboBox {
+      Layout.fillWidth: true
+      visible: root.componentStyleValue("borderEnabled", false)
+      label: pluginApi?.tr("settings.componentBorderColorMode")
+      description: pluginApi?.tr("settings.componentBorderColorModeDesc")
+      model: [
+        { "key": "auto", "name": pluginApi?.tr("settings.profileCoverBorderAutoColors") },
+        { "key": "custom", "name": pluginApi?.tr("settings.profileCoverBorderCustomColors") }
+      ]
+      currentKey: String(root.componentStyleValue("borderColorMode", "auto"))
+      onSelected: key => root.setComponentStyleValue("borderColorMode", key)
+      defaultValue: "auto"
+    }
+
+    ColumnLayout {
+      Layout.fillWidth: true
+      visible: root.componentStyleValue("borderEnabled", false) && root.componentStyleValue("borderColorMode", "auto") === "custom"
+      spacing: Style.marginS
+
+      NLabel {
+        label: pluginApi?.tr("settings.profileCoverBorderColorCount") + ": " + Number(root.componentStyleValue("borderColorCount", 3))
+        description: pluginApi?.tr("settings.profileCoverBorderColorCountDesc")
+      }
+
+      NSlider {
+        Layout.fillWidth: true
+        from: 3
+        to: 5
+        stepSize: 1
+        value: Number(root.componentStyleValue("borderColorCount", 3))
+        onMoved: root.setComponentStyleValue("borderColorCount", Math.round(value))
+      }
+
+      RowLayout {
+        Layout.fillWidth: true
+        spacing: Style.marginS
+
+        NColorPicker {
+          Layout.fillWidth: true
+          selectedColor: root.componentStyleColor("borderColor1", "#fff59b")
+          onColorSelected: color => root.setComponentStyleValue("borderColor1", color.toString())
+        }
+        NColorPicker {
+          Layout.fillWidth: true
+          selectedColor: root.componentStyleColor("borderColor2", "#8bd5ff")
+          onColorSelected: color => root.setComponentStyleValue("borderColor2", color.toString())
+        }
+        NColorPicker {
+          Layout.fillWidth: true
+          selectedColor: root.componentStyleColor("borderColor3", "#cba6f7")
+          onColorSelected: color => root.setComponentStyleValue("borderColor3", color.toString())
+        }
+      }
+
+      RowLayout {
+        Layout.fillWidth: true
+        visible: Number(root.componentStyleValue("borderColorCount", 3)) > 3
+        spacing: Style.marginS
+
+        NColorPicker {
+          Layout.fillWidth: true
+          selectedColor: root.componentStyleColor("borderColor4", "#f38ba8")
+          onColorSelected: color => root.setComponentStyleValue("borderColor4", color.toString())
+        }
+        NColorPicker {
+          Layout.fillWidth: true
+          visible: Number(root.componentStyleValue("borderColorCount", 3)) > 4
+          selectedColor: root.componentStyleColor("borderColor5", "#a6e3a1")
+          onColorSelected: color => root.setComponentStyleValue("borderColor5", color.toString())
+        }
+      }
+    }
+
+    NComboBox {
+      Layout.fillWidth: true
+      visible: root.componentStyleValue("borderEnabled", false)
+      label: pluginApi?.tr("settings.componentBorderAnimation")
+      description: pluginApi?.tr("settings.componentBorderAnimationDesc")
+      model: [
+        { "key": "static", "name": pluginApi?.tr("settings.profileCoverBorderStatic") },
+        { "key": "fade", "name": pluginApi?.tr("settings.profileCoverBorderFade") },
+        { "key": "flow", "name": pluginApi?.tr("settings.profileCoverBorderFlow") },
+        { "key": "flowEase", "name": pluginApi?.tr("settings.profileCoverBorderFlowEase") },
+        { "key": "spark", "name": pluginApi?.tr("settings.profileCoverBorderSpark") },
+        { "key": "pulse", "name": pluginApi?.tr("settings.profileCoverBorderPulse") },
+        { "key": "reactivePulse", "name": pluginApi?.tr("settings.profileCoverBorderReactivePulse") },
+        { "key": "reactiveFlow", "name": pluginApi?.tr("settings.profileCoverBorderReactiveFlow") },
+        { "key": "reactiveSpark", "name": pluginApi?.tr("settings.profileCoverBorderReactiveSpark") }
+      ]
+      currentKey: String(root.componentStyleValue("borderAnimation", "static"))
+      onSelected: key => root.setComponentStyleValue("borderAnimation", key)
+      defaultValue: "static"
+    }
+
+    ColumnLayout {
+      Layout.fillWidth: true
+      visible: root.componentStyleValue("borderEnabled", false) && root.componentStyleValue("borderAnimation", "static") !== "static"
+      spacing: Style.marginS
+
+      NLabel {
+        label: pluginApi?.tr("settings.componentBorderSpeed") + ": " + Number(root.componentStyleValue("borderSpeed", 1)).toFixed(2) + "x"
+        description: pluginApi?.tr("settings.componentBorderSpeedDesc")
+      }
+
+      NSlider {
+        Layout.fillWidth: true
+        from: 0.15
+        to: 3
+        stepSize: 0.05
+        value: Number(root.componentStyleValue("borderSpeed", 1))
+        onMoved: root.setComponentStyleValue("borderSpeed", value)
+      }
+    }
+  }
+
+  function currentComponentStyle() {
+    return root.editComponentStyles[root.editComponentStyleTarget] || {};
+  }
+
+  function componentStyleValue(field, fallback) {
+    const style = root.currentComponentStyle();
+    return style[field] !== undefined ? style[field] : fallback;
+  }
+
+  function componentStyleColor(field, fallback) {
+    const value = String(root.componentStyleValue(field, "") || "").trim();
+    return value !== "" ? value : fallback;
+  }
+
+  function setComponentStyleValue(field, value) {
+    const styles = Object.assign({}, root.editComponentStyles || {});
+    const style = Object.assign({}, styles[root.editComponentStyleTarget] || {});
+    style[field] = value;
+    styles[root.editComponentStyleTarget] = style;
+    root.editComponentStyles = styles;
+  }
 
   function saveSettings() {
     if (!pluginApi) {
@@ -649,6 +1339,26 @@ ColumnLayout {
     pluginApi.pluginSettings.profileDanceGifPath = root.editProfileDanceGifPath;
     pluginApi.pluginSettings.showProfileDanceGif = root.editShowProfileDanceGif;
     pluginApi.pluginSettings.showProfileWallpaper = root.editShowProfileWallpaper;
+    pluginApi.pluginSettings.profileCoverMode = root.editProfileCoverMode;
+    pluginApi.pluginSettings.profileCoverPath = root.editProfileCoverPath;
+    pluginApi.pluginSettings.profileCoverFolder = root.editProfileCoverFolder;
+    pluginApi.pluginSettings.profileCoverOverlayEnabled = root.editProfileCoverOverlayEnabled;
+    pluginApi.pluginSettings.profileCoverOverlay = root.editProfileCoverOverlay;
+    pluginApi.pluginSettings.profileCoverBlurEnabled = root.editProfileCoverBlurEnabled;
+    pluginApi.pluginSettings.profileCoverBlur = root.editProfileCoverBlur;
+    pluginApi.pluginSettings.profileCoverBorder = root.editProfileCoverBorder;
+    pluginApi.pluginSettings.profileCoverBorderWidth = root.editProfileCoverBorderWidth;
+    pluginApi.pluginSettings.profileCoverBorderEffect = root.editProfileCoverBorderEffect;
+    pluginApi.pluginSettings.profileCoverBorderColorMode = root.editProfileCoverBorderColorMode;
+    pluginApi.pluginSettings.profileCoverBorderAnimation = root.editProfileCoverBorderAnimation;
+    pluginApi.pluginSettings.profileCoverBorderSpeed = root.editProfileCoverBorderSpeed;
+    pluginApi.pluginSettings.profileCoverBorderColorCount = root.editProfileCoverBorderColorCount;
+    pluginApi.pluginSettings.profileCoverBorderColor1 = root.editProfileCoverBorderColor1.toString();
+    pluginApi.pluginSettings.profileCoverBorderColor2 = root.editProfileCoverBorderColor2.toString();
+    pluginApi.pluginSettings.profileCoverBorderColor3 = root.editProfileCoverBorderColor3.toString();
+    pluginApi.pluginSettings.profileCoverBorderColor4 = root.editProfileCoverBorderColor4.toString();
+    pluginApi.pluginSettings.profileCoverBorderColor5 = root.editProfileCoverBorderColor5.toString();
+    pluginApi.pluginSettings.componentStyles = root.editComponentStyles;
     pluginApi.pluginSettings.showBarMediaInfo = root.editShowBarMediaInfo;
     pluginApi.pluginSettings.barMediaShowWhenPaused = root.editBarMediaShowWhenPaused;
     pluginApi.pluginSettings.barMediaShowAlbumArt = root.editBarMediaShowAlbumArt;
@@ -683,7 +1393,8 @@ ColumnLayout {
 
   function openImagePicker(target) {
     root.pendingImageTarget = target;
-    const currentPath = target === "dance" ? root.editProfileDanceGifPath : root.editAvatarPath;
+    const currentPath = target === "dance" ? root.editProfileDanceGifPath : (target === "cover" ? root.editProfileCoverPath : (target === "coverFolder" ? root.editProfileCoverFolder : root.editAvatarPath));
+    imagePicker.selectionMode = target === "coverFolder" ? "folders" : "files";
     imagePicker.initialPath = root.pickerInitialPath(currentPath);
     imagePicker.openFilePicker();
   }
@@ -699,6 +1410,10 @@ ColumnLayout {
         return;
       if (root.pendingImageTarget === "dance")
         root.editProfileDanceGifPath = paths[0];
+      else if (root.pendingImageTarget === "cover")
+        root.editProfileCoverPath = paths[0];
+      else if (root.pendingImageTarget === "coverFolder")
+        root.editProfileCoverFolder = paths[0];
       else
         root.editAvatarPath = paths[0];
     }

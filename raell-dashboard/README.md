@@ -11,6 +11,10 @@ A polished personal dashboard for Noctalia Shell, inspired by Raell's old Caeles
 - Disk pager for multiple mounted disks.
 - Weather/calendar pager with mouse wheel support.
 - Portuguese and English translations.
+- Customizable profile banner with automatic, custom, random-folder, and disabled modes.
+- Optional profile banner overlay, blur, animated borders, custom border palettes, and GIF support.
+- Per-component visual customization for dashboard cards, buttons, text, accents, and animated borders.
+- Adaptive panel scaling for smaller screens and laptops.
 
 ## Requirements
 

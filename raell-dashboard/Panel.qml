@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Effects
 import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
@@ -40,9 +41,34 @@ Item {
   readonly property string resolvedProfileDanceGifPath: profileDanceGifPath !== "" ? Settings.preprocessPath(profileDanceGifPath) : ""
   readonly property bool showProfileDanceGif: cfg.showProfileDanceGif ?? defaults.showProfileDanceGif ?? true
   readonly property bool showProfileWallpaper: cfg.showProfileWallpaper ?? defaults.showProfileWallpaper ?? true
+  readonly property string profileCoverMode: showProfileWallpaper ? (cfg.profileCoverMode ?? defaults.profileCoverMode ?? "auto") : "none"
+  readonly property string profileCoverPath: cfg.profileCoverPath ?? defaults.profileCoverPath ?? ""
+  readonly property string profileCoverFolder: cfg.profileCoverFolder ?? defaults.profileCoverFolder ?? ""
+  readonly property bool profileCoverOverlayEnabled: cfg.profileCoverOverlayEnabled ?? defaults.profileCoverOverlayEnabled ?? true
+  readonly property real profileCoverOverlay: cfg.profileCoverOverlay ?? defaults.profileCoverOverlay ?? 0.58
+  readonly property bool profileCoverBlurEnabled: cfg.profileCoverBlurEnabled ?? defaults.profileCoverBlurEnabled ?? false
+  readonly property real profileCoverBlur: cfg.profileCoverBlur ?? defaults.profileCoverBlur ?? 0
+  readonly property bool profileCoverBorder: cfg.profileCoverBorder ?? defaults.profileCoverBorder ?? true
+  readonly property real profileCoverBorderWidth: cfg.profileCoverBorderWidth ?? defaults.profileCoverBorderWidth ?? 2
+  readonly property string profileCoverBorderEffect: cfg.profileCoverBorderEffect ?? defaults.profileCoverBorderEffect ?? "primary"
+  readonly property string profileCoverBorderColorMode: cfg.profileCoverBorderColorMode ?? defaults.profileCoverBorderColorMode ?? "auto"
+  readonly property string profileCoverBorderAnimation: cfg.profileCoverBorderAnimation ?? legacyProfileCoverBorderAnimation()
+  readonly property real profileCoverBorderSpeed: cfg.profileCoverBorderSpeed ?? defaults.profileCoverBorderSpeed ?? 1
+  readonly property int profileCoverBorderColorCount: cfg.profileCoverBorderColorCount ?? defaults.profileCoverBorderColorCount ?? 3
+  readonly property string profileCoverBorderColor1: cfg.profileCoverBorderColor1 ?? defaults.profileCoverBorderColor1 ?? "#fff59b"
+  readonly property string profileCoverBorderColor2: cfg.profileCoverBorderColor2 ?? defaults.profileCoverBorderColor2 ?? "#8bd5ff"
+  readonly property string profileCoverBorderColor3: cfg.profileCoverBorderColor3 ?? defaults.profileCoverBorderColor3 ?? "#cba6f7"
+  readonly property string profileCoverBorderColor4: cfg.profileCoverBorderColor4 ?? defaults.profileCoverBorderColor4 ?? "#f38ba8"
+  readonly property string profileCoverBorderColor5: cfg.profileCoverBorderColor5 ?? defaults.profileCoverBorderColor5 ?? "#a6e3a1"
+  readonly property var componentStyles: cfg.componentStyles ?? ({})
+  property string randomProfileCoverPath: ""
   readonly property string profileWallpaperPath: {
-    if (!showProfileWallpaper)
+    if (profileCoverMode === "none")
       return "";
+    if (profileCoverMode === "custom")
+      return profileCoverPath !== "" ? Settings.preprocessPath(profileCoverPath) : "";
+    if (profileCoverMode === "random")
+      return randomProfileCoverPath;
     return WallpaperService.getWallpaper(activeScreen?.name ?? "") || "";
   }
   readonly property string mediaVisualizerEffect: cfg.mediaVisualizerEffect ?? defaults.mediaVisualizerEffect ?? "bars"
@@ -56,7 +82,10 @@ Item {
   readonly property bool needsPanelSpectrum: musicActive && needsMediaSpectrum
   readonly property real maxPanelWidth: Math.max(760, (activeScreen?.width ?? 1280) - Style.marginXL * 4)
   readonly property real maxPanelHeight: Math.max(560, (activeScreen?.height ?? 760) - Style.marginXL * 4)
-  readonly property real panelUnit: Style.uiScaleRatio * localScale
+  readonly property real requestedPanelWidth: panelBaseWidth * Style.uiScaleRatio * localScale
+  readonly property real requestedPanelHeight: panelBaseHeight * Style.uiScaleRatio * localScale
+  readonly property real autoFitScale: Math.min(1, Math.min(maxPanelWidth / Math.max(1, requestedPanelWidth), maxPanelHeight / Math.max(1, requestedPanelHeight)))
+  readonly property real panelUnit: Style.uiScaleRatio * localScale * autoFitScale
 
   readonly property var geometryPlaceholder: panelContainer
   readonly property bool allowAttach: !panelDetached
@@ -96,6 +125,10 @@ Item {
   property string activeEasyEffectsPreset: ""
   property bool easyEffectsAvailable: false
   property string easyEffectsStatus: ""
+  readonly property var easyEffectsRunningCheckCommand: ["bash", "-c", "pgrep -x easyeffects >/dev/null || pgrep -f '(^|/)easyeffects($| )' >/dev/null"]
+  readonly property bool audioDetailActive: activeDetailView === "audio"
+  readonly property bool screenUsageDetailActive: activeDetailView === "screenUsage"
+  readonly property bool recordStatusPolling: toolkitRecordState !== "" || lastRecordStatus === "selecting" || lastRecordStatus === "recording" || lastRecordStatus === "converting"
   readonly property bool microphoneSignalActive: AudioService.hasInput && !AudioService.inputMuted && !microphoneSpectrumIdle && microphoneSignalLevel > 0.035
   readonly property bool toolkitRecording: toolkitRecordState === "recording"
   readonly property string captureScriptPath: {
@@ -114,6 +147,7 @@ Item {
     if (root.needsPanelSpectrum)
       SpectrumService.registerComponent(root.panelSpectrumComponentId);
     root.resetScreenUsageTracker();
+    root.pickRandomProfileCover();
   }
 
   Component.onDestruction: {
@@ -134,6 +168,9 @@ Item {
     if (activeDetailView === "media")
       root.refreshEasyEffects();
   }
+
+  onProfileCoverModeChanged: root.pickRandomProfileCover()
+  onProfileCoverFolderChanged: root.pickRandomProfileCover()
 
   function tr(key) {
     return pluginApi?.tr("panel." + key);
@@ -177,6 +214,176 @@ Item {
 
   function percentText(value) {
     return Math.round(Number(value || 0)) + "%";
+  }
+
+  function pickRandomProfileCover() {
+    if (root.profileCoverMode !== "random" || root.profileCoverFolder === "") {
+      root.randomProfileCoverPath = "";
+      return;
+    }
+
+    randomCoverProcess.exec({
+                              command: ["bash", "-c", "dir=$1; find \"$dir\" -maxdepth 1 -type f \\( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.webp' -o -iname '*.gif' \\) 2>/dev/null | shuf -n 1", "raell-dashboard", Settings.preprocessPath(root.profileCoverFolder)]
+                            });
+  }
+
+  function profileTextColor(strong) {
+    return root.profileWallpaperPath !== "" ? "white" : (strong ? Color.mOnSurface : Color.mOnSurfaceVariant);
+  }
+
+  function legacyProfileCoverBorderAnimation() {
+    if (profileCoverBorderEffect === "pulse")
+      return "pulse";
+    if (profileCoverBorderEffect === "rainbow")
+      return "flow";
+    if (profileCoverBorderEffect === "reactive")
+      return "reactivePulse";
+    return "static";
+  }
+
+  function automaticProfileBorderColors() {
+    if (profileCoverBorderEffect === "secondary")
+      return [Color.mSecondary, Color.mTertiary, Color.mPrimary];
+    return [Color.mPrimary, Color.mSecondary, Color.mTertiary, Color.mPrimary];
+  }
+
+  function customProfileBorderColors() {
+    const source = [
+      root.profileCoverBorderColor1,
+      root.profileCoverBorderColor2,
+      root.profileCoverBorderColor3,
+      root.profileCoverBorderColor4,
+      root.profileCoverBorderColor5
+    ];
+    const count = root.clamp(root.profileCoverBorderColorCount, 3, 5);
+    const colors = [];
+    for (let i = 0; i < count; i++) {
+      const value = String(source[i] || "").trim();
+      colors.push(value !== "" ? value : Color.mPrimary);
+    }
+    return colors;
+  }
+
+  function profileBorderColors() {
+    return root.profileCoverBorderColorMode === "custom" ? root.customProfileBorderColors() : root.automaticProfileBorderColors();
+  }
+
+  function profileBorderAnimationActive() {
+    if (root.profileCoverBorderAnimation.indexOf("reactive") === 0)
+      return root.musicActive;
+    return root.profileCoverBorderAnimation !== "static";
+  }
+
+  function profileBorderColor() {
+    const colors = root.profileBorderColors();
+    const speed = root.profileCoverBorderAnimation.indexOf("reactive") === 0 ? 0.55 : 0.18;
+    const phase = root.profileBorderAnimationActive() ? root.sliderEffectPhase * speed * root.profileCoverBorderSpeed : 0;
+    const index = Math.floor(Math.abs(phase)) % colors.length;
+    return colors[index];
+  }
+
+  function componentStyle(componentKey) {
+    const styles = root.componentStyles || {};
+    return styles[componentKey] || {};
+  }
+
+  function componentColor(componentKey, field, fallback) {
+    const style = root.componentStyle(componentKey);
+    if (!style || style.enabled !== true)
+      return fallback;
+    const value = String(style[field] || "").trim();
+    return value !== "" ? value : fallback;
+  }
+
+  function componentBackground(componentKey) {
+    return root.componentColor(componentKey, "background", Qt.alpha(Color.mSurfaceVariant, 0.82));
+  }
+
+  function componentText(componentKey, strong) {
+    return root.componentColor(componentKey, strong ? "text" : "subtext", strong ? Color.mOnSurface : Color.mOnSurfaceVariant);
+  }
+
+  function componentAccent(componentKey) {
+    return root.componentColor(componentKey, "accent", Color.mPrimary);
+  }
+
+  function componentButtonBackground(componentKey) {
+    return root.componentColor(componentKey, "buttonBackground", Color.mPrimary);
+  }
+
+  function componentButtonText(componentKey) {
+    return root.componentColor(componentKey, "buttonText", Color.mOnPrimary);
+  }
+
+  function inheritedStyleKey(item) {
+    let current = item;
+    while (current) {
+      if ("styleKey" in current && current.styleKey !== "")
+        return current.styleKey;
+      current = current.parent;
+    }
+    return "";
+  }
+
+  function componentBorderEnabled(componentKey) {
+    const style = root.componentStyle(componentKey);
+    return style && style.borderEnabled === true;
+  }
+
+  function componentBorderAnimation(componentKey) {
+    const style = root.componentStyle(componentKey);
+    return String(style.borderAnimation || "static");
+  }
+
+  function componentBorderSpeed(componentKey) {
+    const style = root.componentStyle(componentKey);
+    return Number(style.borderSpeed || 1);
+  }
+
+  function componentBorderScope(componentKey) {
+    const style = root.componentStyle(componentKey);
+    const value = String(style.borderScope || "all");
+    return value === "container" || value === "children" ? value : "all";
+  }
+
+  function componentBorderVisible(componentKey, styleRoot) {
+    if (!root.componentBorderEnabled(componentKey))
+      return false;
+    const scope = root.componentBorderScope(componentKey);
+    if (scope === "container")
+      return styleRoot === true;
+    if (scope === "children")
+      return styleRoot !== true;
+    return true;
+  }
+
+  function componentBorderWidth(componentKey) {
+    const style = root.componentStyle(componentKey);
+    return Number(style.borderWidth || 2);
+  }
+
+  function componentBorderColors(componentKey) {
+    const style = root.componentStyle(componentKey);
+    if (!style)
+      return [Color.mPrimary, Color.mSecondary, Color.mTertiary];
+
+    if (String(style.borderColorMode || "auto") !== "custom")
+      return [Color.mPrimary, Color.mSecondary, Color.mTertiary, Color.mError];
+
+    const source = [
+      style.borderColor1,
+      style.borderColor2,
+      style.borderColor3,
+      style.borderColor4,
+      style.borderColor5
+    ];
+    const count = root.clamp(Number(style.borderColorCount || 3), 3, 5);
+    const colors = [];
+    for (let i = 0; i < count; i++) {
+      const value = String(source[i] || "").trim();
+      colors.push(value !== "" ? value : root.componentAccent(componentKey));
+    }
+    return colors;
   }
 
   function dateKey(date) {
@@ -793,14 +1000,12 @@ Item {
   }
 
   function refreshEasyEffects() {
-    if (!easyEffectsPresetsProcess.running)
-      easyEffectsPresetsProcess.exec({ command: ["easyeffects", "--presets"] });
-    if (!easyEffectsActiveProcess.running)
-      easyEffectsActiveProcess.exec({ command: ["easyeffects", "--last-loaded-preset", "output"] });
+    if (!easyEffectsStateProcess.running)
+      easyEffectsStateProcess.exec({ command: root.easyEffectsRunningCheckCommand });
   }
 
   function applyEasyEffectsPreset(preset) {
-    if (!preset || preset === "")
+    if (!root.easyEffectsAvailable || !preset || preset === "")
       return;
     root.activeEasyEffectsPreset = preset;
     root.easyEffectsStatus = root.tr("easyEffectsApplying");
@@ -844,7 +1049,7 @@ Item {
 
   Timer {
     interval: 50
-    running: root.musicActive || root.microphoneSignalActive
+    running: root.musicActive || root.microphoneSignalActive || (root.profileCoverBorder && root.profileBorderAnimationActive())
     repeat: true
     onTriggered: root.sliderEffectPhase += 0.16
   }
@@ -852,7 +1057,7 @@ Item {
   PwAudioSpectrum {
     id: microphoneSpectrum
     node: Pipewire.defaultAudioSource
-    enabled: AudioService.hasInput && !AudioService.inputMuted
+    enabled: root.audioDetailActive && AudioService.hasInput && !AudioService.inputMuted
     frameRate: Settings.data.audio.spectrumFrameRate
     lowerCutoff: 80
     upperCutoff: 8000
@@ -901,7 +1106,7 @@ Item {
   Timer {
     interval: 700
     repeat: true
-    running: true
+    running: root.recordStatusPolling
     triggeredOnStart: true
     onTriggered: {
       if (!recordStatusProcess.running)
@@ -936,11 +1141,42 @@ Item {
     }
   }
 
+  Process {
+    id: randomCoverProcess
+    stdout: StdioCollector {}
+    onExited: code => {
+      if (code !== 0) {
+        root.randomProfileCoverPath = "";
+        return;
+      }
+      root.randomProfileCoverPath = String(stdout.text || "").trim();
+    }
+  }
+
   Timer {
     id: easyEffectsRefreshTimer
     interval: 900
     repeat: false
     onTriggered: root.refreshEasyEffects()
+  }
+
+  Process {
+    id: easyEffectsStateProcess
+    onExited: code => {
+      root.easyEffectsAvailable = code === 0;
+      if (code !== 0) {
+        root.easyEffectsPresets = [];
+        root.activeEasyEffectsPreset = "";
+        root.easyEffectsStatus = root.tr("easyEffectsInactive");
+        return;
+      }
+
+      root.easyEffectsStatus = "";
+      if (!easyEffectsPresetsProcess.running)
+        easyEffectsPresetsProcess.exec({ command: ["easyeffects", "--presets"] });
+      if (!easyEffectsActiveProcess.running)
+        easyEffectsActiveProcess.exec({ command: ["easyeffects", "--last-loaded-preset", "output"] });
+    }
   }
 
   Process {
@@ -997,7 +1233,7 @@ Item {
 
   Timer {
     id: screenUsageSampleTimer
-    interval: 5000
+    interval: root.screenUsageDetailActive ? 5000 : 30000
     repeat: true
     running: true
     triggeredOnStart: true
@@ -1166,14 +1402,184 @@ Item {
   }
 
   component DashboardCard: NBox {
-    color: Qt.alpha(Color.mSurfaceVariant, 0.82)
+    property string styleKey: root.inheritedStyleKey(parent)
+    property bool styleRoot: false
+    readonly property bool borderEffectVisible: root.componentBorderVisible(styleKey, styleRoot)
+
+    color: styleKey !== "" ? root.componentBackground(styleKey) : Qt.alpha(Color.mSurfaceVariant, 0.82)
     radius: Style.radiusM
-    border.color: Qt.alpha(Color.mOutline, 0.16)
+    border.color: borderEffectVisible ? "transparent" : Qt.alpha(Color.mOutline, 0.16)
+    border.width: borderEffectVisible ? 0 : Style.borderS
+
+    ComponentBorderCanvas {
+      anchors.fill: parent
+      styleKey: parent.styleKey
+      styleRoot: parent.styleRoot
+      z: 20
+    }
+  }
+
+  component ComponentBorderCanvas: Canvas {
+    id: componentBorderCanvas
+
+    property string styleKey: ""
+    property bool styleRoot: false
+
+    visible: root.componentBorderVisible(styleKey, styleRoot) && width > 0 && height > 0
+    opacity: 0.86
+    antialiasing: true
+
+    readonly property string animation: root.componentBorderAnimation(styleKey)
+    readonly property var borderColors: root.componentBorderColors(styleKey)
+    readonly property real animationSpeed: root.clamp(root.componentBorderSpeed(styleKey), 0.15, 3)
+    readonly property real borderWidth: Math.max(1, Math.round(root.componentBorderWidth(styleKey) * root.panelUnit))
+    readonly property bool reactive: animation.indexOf("reactive") === 0
+    readonly property bool animationActive: reactive ? root.musicActive : animation !== "static"
+    readonly property real phase: animationActive ? root.sliderEffectPhase : 0
+
+    onAnimationChanged: requestPaint()
+    onAnimationSpeedChanged: requestPaint()
+    onBorderColorsChanged: requestPaint()
+    onBorderWidthChanged: requestPaint()
+    onPhaseChanged: requestPaint()
+    onVisibleChanged: requestPaint()
+    onWidthChanged: requestPaint()
+    onHeightChanged: requestPaint()
+
+    function rgba(c, alpha) {
+      const color = typeof c === "string" ? Qt.color(c) : c;
+      return "rgba(" + Math.round(color.r * 255) + "," + Math.round(color.g * 255) + "," + Math.round(color.b * 255) + "," + alpha + ")";
+    }
+
+    function roundedRect(ctx, x, y, w, h, r) {
+      const rr = Math.min(r, w / 2, h / 2);
+      ctx.beginPath();
+      ctx.moveTo(x + rr, y);
+      ctx.lineTo(x + w - rr, y);
+      ctx.quadraticCurveTo(x + w, y, x + w, y + rr);
+      ctx.lineTo(x + w, y + h - rr);
+      ctx.quadraticCurveTo(x + w, y + h, x + w - rr, y + h);
+      ctx.lineTo(x + rr, y + h);
+      ctx.quadraticCurveTo(x, y + h, x, y + h - rr);
+      ctx.lineTo(x, y + rr);
+      ctx.quadraticCurveTo(x, y, x + rr, y);
+    }
+
+    function borderPoint(t, inset, radius) {
+      const x = inset;
+      const y = inset;
+      const w = width - inset * 2;
+      const h = height - inset * 2;
+      const r = Math.min(radius, w / 2, h / 2);
+      const top = Math.max(1, w - r * 2);
+      const side = Math.max(1, h - r * 2);
+      const arc = Math.PI * r / 2;
+      const perimeter = top * 2 + side * 2 + arc * 4;
+      let d = ((t % 1) + 1) % 1 * perimeter;
+
+      if (d < top)
+        return { x: x + r + d, y: y, angle: 0 };
+      d -= top;
+      if (d < arc) {
+        const a = -Math.PI / 2 + d / arc * Math.PI / 2;
+        return { x: x + w - r + Math.cos(a) * r, y: y + r + Math.sin(a) * r, angle: a + Math.PI / 2 };
+      }
+      d -= arc;
+      if (d < side)
+        return { x: x + w, y: y + r + d, angle: Math.PI / 2 };
+      d -= side;
+      if (d < arc) {
+        const a = d / arc * Math.PI / 2;
+        return { x: x + w - r + Math.cos(a) * r, y: y + h - r + Math.sin(a) * r, angle: a + Math.PI / 2 };
+      }
+      d -= arc;
+      if (d < top)
+        return { x: x + w - r - d, y: y + h, angle: Math.PI };
+      d -= top;
+      if (d < arc) {
+        const a = Math.PI / 2 + d / arc * Math.PI / 2;
+        return { x: x + r + Math.cos(a) * r, y: y + h - r + Math.sin(a) * r, angle: a + Math.PI / 2 };
+      }
+      d -= arc;
+      if (d < side)
+        return { x: x, y: y + h - r - d, angle: -Math.PI / 2 };
+
+      d -= side;
+      const a = Math.PI + d / arc * Math.PI / 2;
+      return { x: x + r + Math.cos(a) * r, y: y + r + Math.sin(a) * r, angle: a + Math.PI / 2 };
+    }
+
+    function drawSpark(ctx, t, size, color, alpha, inset, radius) {
+      const p = borderPoint(t, inset, radius);
+      const nx = Math.cos(p.angle + Math.PI / 2);
+      const ny = Math.sin(p.angle + Math.PI / 2);
+      const tx = Math.cos(p.angle);
+      const ty = Math.sin(p.angle);
+      ctx.fillStyle = rgba(color, alpha);
+      ctx.beginPath();
+      ctx.moveTo(p.x + nx * size * 0.25, p.y + ny * size * 0.25);
+      ctx.lineTo(p.x - tx * size * 0.55 - nx * size * 0.8, p.y - ty * size * 0.55 - ny * size * 0.8);
+      ctx.lineTo(p.x + tx * size * 1.25 - nx * size * 0.25, p.y + ty * size * 1.25 - ny * size * 0.25);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    onPaint: {
+      const ctx = getContext("2d");
+      ctx.clearRect(0, 0, width, height);
+      if (!visible || width <= 0 || height <= 0)
+        return;
+
+      const lineWidth = borderWidth;
+      const inset = lineWidth / 2;
+      const colors = borderColors && borderColors.length > 0 ? borderColors : [Color.mPrimary];
+      const energy = reactive ? root.spectrumAverage() : 0;
+      const alpha = reactive ? root.clamp(0.48 + energy * 0.46, 0.48, 0.94) : 0.86;
+      const flow = animation === "flow" || animation === "flowEase" || animation === "spark" || animation === "reactiveFlow" || animation === "reactiveSpark";
+      const fade = animation === "fade" || animation === "reactivePulse";
+      const raw = phase * (flow ? 0.035 : 0.16) * animationSpeed;
+      const eased = raw + Math.sin(raw * 1.6) * 0.42;
+      const p = animation === "flowEase" ? eased : raw;
+      const radius = Math.max(0, Number(parent?.radius || Style.radiusM) - lineWidth / 2);
+
+      if (flow && colors.length > 1) {
+        const angle = p % (Math.PI * 2);
+        const cx = width / 2;
+        const cy = height / 2;
+        const dx = Math.cos(angle) * width / 2;
+        const dy = Math.sin(angle) * height / 2;
+        const gradient = ctx.createLinearGradient(cx - dx, cy - dy, cx + dx, cy + dy);
+        for (let i = 0; i < colors.length; i++)
+          gradient.addColorStop(i / Math.max(1, colors.length - 1), rgba(colors[i], alpha));
+        ctx.strokeStyle = gradient;
+      } else if (fade && colors.length > 1) {
+        const index = Math.floor(Math.abs(p)) % colors.length;
+        ctx.strokeStyle = rgba(colors[index], alpha);
+      } else {
+        ctx.strokeStyle = rgba(colors[0], alpha);
+      }
+
+      ctx.lineWidth = lineWidth;
+      animation === "reactivePulse" ? ctx.setLineDash([Math.max(8, lineWidth * 4), Math.max(5, lineWidth * 2)]) : ctx.setLineDash([]);
+      roundedRect(ctx, inset, inset, width - lineWidth, height - lineWidth, radius);
+      ctx.stroke();
+
+      if (animation === "spark" || animation === "reactiveSpark") {
+        const sparkCount = animation === "reactiveSpark" ? 5 : 7;
+        const boost = animation === "reactiveSpark" ? root.clamp(0.45 + energy * 0.9, 0.45, 1.15) : 0.85;
+        for (let i = 0; i < sparkCount; i++) {
+          const local = (p * 0.16 + i / sparkCount) % 1;
+          const flicker = 0.45 + 0.55 * Math.abs(Math.sin((p + i * 1.71) * 2.4));
+          drawSpark(ctx, local, Math.max(3, lineWidth * (1.4 + flicker)) * boost, colors[i % colors.length], 0.18 + flicker * 0.42, inset + lineWidth * 0.4, radius);
+        }
+      }
+    }
   }
 
   component SubmoduleButton: Item {
     id: submoduleButton
 
+    property string styleKey: root.inheritedStyleKey(parent)
     property string labelText: root.tr("openDetails")
     property string iconName: "chevron-right"
     property string targetView: ""
@@ -1189,9 +1595,9 @@ Item {
     Rectangle {
       anchors.fill: parent
       radius: height / 2
-      color: submoduleHover.hovered ? Color.mPrimary : Qt.alpha(Color.mPrimary, 0.13)
+      color: submoduleHover.hovered ? root.componentButtonBackground(submoduleButton.styleKey) : Qt.alpha(root.componentButtonBackground(submoduleButton.styleKey), 0.13)
       border.width: Style.borderS
-      border.color: submoduleHover.hovered ? Color.mPrimary : Qt.alpha(Color.mPrimary, 0.34)
+      border.color: submoduleHover.hovered ? root.componentButtonBackground(submoduleButton.styleKey) : Qt.alpha(root.componentButtonBackground(submoduleButton.styleKey), 0.34)
 
       Behavior on color {
         ColorAnimation { duration: Style.animationFast; easing.type: Easing.OutCubic }
@@ -1206,13 +1612,13 @@ Item {
           text: submoduleButton.labelText
           pointSize: Style.fontSizeXS
           font.weight: Style.fontWeightSemiBold
-          color: submoduleHover.hovered ? Color.mOnPrimary : Color.mPrimary
+          color: submoduleHover.hovered ? root.componentButtonText(submoduleButton.styleKey) : root.componentAccent(submoduleButton.styleKey)
         }
 
         NIcon {
           icon: submoduleButton.iconName
           pointSize: Style.fontSizeS
-          color: submoduleHover.hovered ? Color.mOnPrimary : Color.mPrimary
+          color: submoduleHover.hovered ? root.componentButtonText(submoduleButton.styleKey) : root.componentAccent(submoduleButton.styleKey)
         }
       }
     }
@@ -1236,30 +1642,238 @@ Item {
   }
 
   component ProfileCard: DashboardCard {
+    id: profileCard
+    styleKey: "profile"
+    styleRoot: true
     clip: true
+    readonly property bool coverIsAnimated: root.profileWallpaperPath.toLowerCase().endsWith(".gif")
+    readonly property bool coverBlurActive: root.profileCoverBlurEnabled && root.profileCoverBlur > 0
 
     ReactiveRoundedImage {
+      id: profileCoverImage
       anchors.fill: parent
-      visible: root.showProfileWallpaper && root.profileWallpaperPath !== ""
+      visible: root.profileWallpaperPath !== ""
       radius: Style.radiusM
       imagePath: root.profileWallpaperPath
       fallbackIcon: ""
-      opacity: 0.82
+    }
+
+    Item {
+      id: profileCoverBlurLayer
+      anchors.fill: parent
+      visible: root.profileWallpaperPath !== "" && profileCard.coverBlurActive
+      layer.enabled: visible
+      layer.smooth: true
+      layer.effect: MultiEffect {
+        blurEnabled: true
+        blur: root.clamp(root.profileCoverBlur, 0, 1)
+        blurMax: 48
+        maskEnabled: true
+        maskThresholdMin: 0.95
+        maskSpreadAtMin: 0.15
+        maskSource: ShaderEffectSource {
+          sourceItem: Rectangle {
+            width: profileCoverBlurLayer.width
+            height: profileCoverBlurLayer.height
+            radius: Style.radiusM
+            color: "white"
+          }
+        }
+      }
+
+      Loader {
+        anchors.fill: parent
+        active: profileCoverBlurLayer.visible
+        sourceComponent: profileCard.coverIsAnimated ? animatedCoverSource : staticCoverSource
+      }
+
+      Component {
+        id: staticCoverSource
+        Image {
+          source: root.profileWallpaperPath
+          fillMode: Image.PreserveAspectCrop
+          smooth: true
+          mipmap: true
+          asynchronous: true
+          antialiasing: true
+        }
+      }
+
+      Component {
+        id: animatedCoverSource
+        AnimatedImage {
+          source: root.profileWallpaperPath
+          fillMode: Image.PreserveAspectCrop
+          playing: true
+          smooth: true
+          mipmap: true
+          asynchronous: true
+          antialiasing: true
+        }
+      }
     }
 
     Rectangle {
       anchors.fill: parent
-      visible: root.showProfileWallpaper && root.profileWallpaperPath !== ""
+      visible: root.profileWallpaperPath !== "" && root.profileCoverOverlayEnabled && root.profileCoverOverlay > 0
       radius: Style.radiusM
-      color: Qt.rgba(0, 0, 0, 0.50)
+      color: Qt.rgba(0, 0, 0, root.clamp(root.profileCoverOverlay, 0, 0.88))
     }
 
-    Rectangle {
+    Canvas {
+      id: profileCoverBorderCanvas
       anchors.fill: parent
-      visible: root.showProfileWallpaper && root.profileWallpaperPath !== ""
-      radius: Style.radiusM
-      color: Color.mPrimary
-      opacity: 0.08
+      visible: root.profileCoverBorder && root.profileCoverBorderWidth > 0
+      opacity: 0.84
+      z: 20
+      antialiasing: true
+
+      readonly property var borderColors: root.profileBorderColors()
+      readonly property real phase: root.profileBorderAnimationActive() ? root.sliderEffectPhase : 0
+
+      onBorderColorsChanged: requestPaint()
+      onPhaseChanged: requestPaint()
+      onWidthChanged: requestPaint()
+      onHeightChanged: requestPaint()
+
+      function rgba(c, alpha) {
+        const color = typeof c === "string" ? Qt.color(c) : c;
+        return "rgba(" + Math.round(color.r * 255) + "," + Math.round(color.g * 255) + "," + Math.round(color.b * 255) + "," + alpha + ")";
+      }
+
+      function roundedRect(ctx, x, y, w, h, r) {
+        const rr = Math.min(r, w / 2, h / 2);
+        ctx.beginPath();
+        ctx.moveTo(x + rr, y);
+        ctx.lineTo(x + w - rr, y);
+        ctx.quadraticCurveTo(x + w, y, x + w, y + rr);
+        ctx.lineTo(x + w, y + h - rr);
+        ctx.quadraticCurveTo(x + w, y + h, x + w - rr, y + h);
+        ctx.lineTo(x + rr, y + h);
+        ctx.quadraticCurveTo(x, y + h, x, y + h - rr);
+        ctx.lineTo(x, y + rr);
+        ctx.quadraticCurveTo(x, y, x + rr, y);
+      }
+
+      function borderPoint(t, inset, radius) {
+        const x = inset;
+        const y = inset;
+        const w = width - inset * 2;
+        const h = height - inset * 2;
+        const r = Math.min(radius, w / 2, h / 2);
+        const top = Math.max(1, w - r * 2);
+        const side = Math.max(1, h - r * 2);
+        const arc = Math.PI * r / 2;
+        const perimeter = top * 2 + side * 2 + arc * 4;
+        let d = ((t % 1) + 1) % 1 * perimeter;
+
+        if (d < top)
+          return { x: x + r + d, y: y, angle: 0 };
+        d -= top;
+        if (d < arc) {
+          const a = -Math.PI / 2 + d / arc * Math.PI / 2;
+          return { x: x + w - r + Math.cos(a) * r, y: y + r + Math.sin(a) * r, angle: a + Math.PI / 2 };
+        }
+        d -= arc;
+        if (d < side)
+          return { x: x + w, y: y + r + d, angle: Math.PI / 2 };
+        d -= side;
+        if (d < arc) {
+          const a = d / arc * Math.PI / 2;
+          return { x: x + w - r + Math.cos(a) * r, y: y + h - r + Math.sin(a) * r, angle: a + Math.PI / 2 };
+        }
+        d -= arc;
+        if (d < top)
+          return { x: x + w - r - d, y: y + h, angle: Math.PI };
+        d -= top;
+        if (d < arc) {
+          const a = Math.PI / 2 + d / arc * Math.PI / 2;
+          return { x: x + r + Math.cos(a) * r, y: y + h - r + Math.sin(a) * r, angle: a + Math.PI / 2 };
+        }
+        d -= arc;
+        if (d < side)
+          return { x: x, y: y + h - r - d, angle: -Math.PI / 2 };
+
+        d -= side;
+        const a = Math.PI + d / arc * Math.PI / 2;
+        return { x: x + r + Math.cos(a) * r, y: y + r + Math.sin(a) * r, angle: a + Math.PI / 2 };
+      }
+
+      function drawSpark(ctx, t, size, color, alpha, inset, radius) {
+        const p = borderPoint(t, inset, radius);
+        const nx = Math.cos(p.angle + Math.PI / 2);
+        const ny = Math.sin(p.angle + Math.PI / 2);
+        const tx = Math.cos(p.angle);
+        const ty = Math.sin(p.angle);
+        ctx.fillStyle = rgba(color, alpha);
+        ctx.beginPath();
+        ctx.moveTo(p.x + nx * size * 0.25, p.y + ny * size * 0.25);
+        ctx.lineTo(p.x - tx * size * 0.55 - nx * size * 0.8, p.y - ty * size * 0.55 - ny * size * 0.8);
+        ctx.lineTo(p.x + tx * size * 1.25 - nx * size * 0.25, p.y + ty * size * 1.25 - ny * size * 0.25);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      onPaint: {
+        const ctx = getContext("2d");
+        ctx.clearRect(0, 0, width, height);
+        if (width <= 0 || height <= 0)
+          return;
+
+        const lineWidth = Math.max(1, Math.round(root.profileCoverBorderWidth * root.panelUnit));
+        const inset = lineWidth / 2;
+        const colors = borderColors && borderColors.length > 0 ? borderColors : [Color.mPrimary];
+        const reactive = root.profileCoverBorderAnimation.indexOf("reactive") === 0;
+        const energy = reactive ? root.spectrumAverage() : 0;
+        const alpha = reactive ? root.clamp(0.48 + energy * 0.46, 0.48, 0.94) : 0.86;
+        const flow = root.profileCoverBorderAnimation === "flow" || root.profileCoverBorderAnimation === "flowEase" || root.profileCoverBorderAnimation === "spark" || root.profileCoverBorderAnimation === "reactiveFlow" || root.profileCoverBorderAnimation === "reactiveSpark";
+        const fade = root.profileCoverBorderAnimation === "fade" || root.profileCoverBorderAnimation === "reactivePulse";
+        const speed = root.clamp(root.profileCoverBorderSpeed, 0.15, 3);
+        const raw = phase * (flow ? 0.035 : 0.16) * speed;
+        const eased = raw + Math.sin(raw * 1.6) * 0.42;
+        const p = root.profileCoverBorderAnimation === "flowEase" ? eased : raw;
+        const radius = Math.max(0, Style.radiusM - lineWidth / 2);
+
+        if (flow && colors.length > 1) {
+          const angle = p % (Math.PI * 2);
+          const cx = width / 2;
+          const cy = height / 2;
+          const dx = Math.cos(angle) * width / 2;
+          const dy = Math.sin(angle) * height / 2;
+          const gradient = ctx.createLinearGradient(cx - dx, cy - dy, cx + dx, cy + dy);
+          for (let i = 0; i < colors.length; i++)
+            gradient.addColorStop(i / Math.max(1, colors.length - 1), rgba(colors[i], alpha));
+          ctx.strokeStyle = gradient;
+        } else if (fade && colors.length > 1) {
+          const index = Math.floor(Math.abs(p)) % colors.length;
+          ctx.strokeStyle = rgba(colors[index], alpha);
+        } else {
+          ctx.strokeStyle = rgba(root.profileBorderColor(), alpha);
+        }
+
+        ctx.lineWidth = lineWidth;
+        root.profileCoverBorderAnimation === "reactivePulse" ? ctx.setLineDash([Math.max(8, lineWidth * 4), Math.max(5, lineWidth * 2)]) : ctx.setLineDash([]);
+        roundedRect(ctx, inset, inset, width - lineWidth, height - lineWidth, radius);
+        ctx.stroke();
+
+        if (root.profileCoverBorderAnimation === "spark" || root.profileCoverBorderAnimation === "reactiveSpark") {
+          const sparkCount = root.profileCoverBorderAnimation === "reactiveSpark" ? 5 : 7;
+          const boost = root.profileCoverBorderAnimation === "reactiveSpark" ? root.clamp(0.45 + energy * 0.9, 0.45, 1.15) : 0.85;
+          for (let i = 0; i < sparkCount; i++) {
+            const local = (p * 0.16 + i / sparkCount) % 1;
+            const flicker = 0.45 + 0.55 * Math.abs(Math.sin((p + i * 1.71) * 2.4));
+            const color = colors[i % colors.length];
+            drawSpark(ctx, local, Math.max(3, lineWidth * (1.4 + flicker)) * boost, color, 0.18 + flicker * 0.42, inset + lineWidth * 0.4, radius);
+          }
+        }
+      }
+
+      SequentialAnimation on scale {
+        running: root.profileCoverBorderAnimation === "pulse" || root.profileCoverBorderAnimation === "reactivePulse"
+        loops: Animation.Infinite
+        NumberAnimation { to: 1.012; duration: 760; easing.type: Easing.InOutSine }
+        NumberAnimation { to: 1.0; duration: 820; easing.type: Easing.InOutSine }
+      }
     }
 
     Item {
@@ -1438,23 +2052,26 @@ Item {
             text: HostService.displayName
             pointSize: Style.fontSizeXXL
             font.weight: Style.fontWeightSemiBold
-            color: Color.mOnSurface
+            color: root.profileTextColor(true)
             elide: Text.ElideRight
           }
 
           InfoLine {
             iconName: "device-desktop"
             labelText: HostService.osPretty || "Linux"
+            coverMode: root.profileWallpaperPath !== ""
           }
 
           InfoLine {
             iconName: "layout-dashboard"
             labelText: root.compositorName()
+            coverMode: root.profileWallpaperPath !== ""
           }
 
           InfoLine {
             iconName: "clock"
             labelText: Qt.formatTime(Time.now, "HH:mm")
+            coverMode: root.profileWallpaperPath !== ""
           }
         }
 
@@ -1476,24 +2093,27 @@ Item {
   component InfoLine: RowLayout {
     property string iconName: ""
     property string labelText: ""
+    property bool coverMode: false
     spacing: Style.marginS
 
     NIcon {
       icon: iconName
       pointSize: Style.fontSizeM
-      color: Color.mPrimary
+      color: coverMode ? Qt.alpha("white", 0.92) : Color.mPrimary
     }
 
     NText {
       Layout.fillWidth: true
       text: labelText
-      color: Color.mOnSurfaceVariant
+      color: coverMode ? Qt.alpha("white", 0.82) : Color.mOnSurfaceVariant
       pointSize: Style.fontSizeS
       elide: Text.ElideRight
     }
   }
 
   component QuickActionsCard: DashboardCard {
+    styleKey: "quickActions"
+    styleRoot: true
     ColumnLayout {
       anchors.fill: parent
       anchors.margins: Style.marginL
@@ -1603,6 +2223,8 @@ Item {
   component ActionTile: DashboardCard {
     id: actionTile
 
+    styleKey: "quickActions"
+
     property string labelText: ""
     property string detailText: ""
     property string iconName: ""
@@ -1616,9 +2238,9 @@ Item {
 
     Layout.fillWidth: true
     Layout.preferredHeight: hoverHandler.hovered ? Math.round(86 * root.panelUnit) : Math.round(58 * root.panelUnit)
-    color: active ? Qt.alpha(Color.mPrimary, 0.18) : Qt.alpha(Color.mSurface, 0.45)
+    color: active ? Qt.alpha(root.componentAccent(styleKey), 0.18) : root.componentColor(styleKey, "buttonBackground", Qt.alpha(Color.mSurface, 0.45))
     radius: Style.radiusS
-    border.color: active ? Qt.alpha(Color.mPrimary, 0.45) : "transparent"
+    border.color: borderEffectVisible ? "transparent" : (active ? Qt.alpha(root.componentAccent(styleKey), 0.45) : "transparent")
 
     Behavior on Layout.preferredHeight {
       NumberAnimation { duration: Style.animationNormal; easing.type: Easing.OutCubic }
@@ -1655,14 +2277,14 @@ Item {
 
         NIcon {
           icon: iconName
-          color: active ? Color.mPrimary : Color.mOnSurfaceVariant
+          color: active ? root.componentAccent(actionTile.styleKey) : root.componentText(actionTile.styleKey, false)
           pointSize: Style.fontSizeXL
         }
 
         NText {
           Layout.fillWidth: true
           text: labelText
-          color: active ? Color.mOnSurface : Color.mOnSurfaceVariant
+          color: active ? root.componentText(actionTile.styleKey, true) : root.componentText(actionTile.styleKey, false)
           pointSize: Style.fontSizeM
           elide: Text.ElideRight
         }
@@ -1671,14 +2293,14 @@ Item {
       RowLayout {
         Layout.fillWidth: true
         visible: hoverHandler.hovered
-        opacity: visible ? 1 : 0
+        opacity: hoverHandler.hovered ? 1 : 0
         spacing: Style.marginS
 
         NText {
           Layout.fillWidth: true
           text: detailText
           pointSize: Style.fontSizeS
-          color: Color.mOnSurfaceVariant
+          color: root.componentText(actionTile.styleKey, false)
           elide: Text.ElideRight
         }
 
@@ -1687,6 +2309,12 @@ Item {
           icon: secondaryIcon
           baseSize: Math.round(24 * root.panelUnit)
           tooltipText: secondaryTooltip
+          colorBg: Qt.alpha(root.componentButtonBackground(actionTile.styleKey), 0.18)
+          colorBgHover: root.componentButtonBackground(actionTile.styleKey)
+          colorFg: root.componentText(actionTile.styleKey, true)
+          colorFgHover: root.componentButtonText(actionTile.styleKey)
+          colorBorder: Qt.alpha(root.componentButtonBackground(actionTile.styleKey), 0.32)
+          colorBorderHover: root.componentButtonBackground(actionTile.styleKey)
           onClicked: actionTile.secondaryTriggered()
         }
       }
@@ -1698,6 +2326,8 @@ Item {
   }
 
   component RecordingCard: DashboardCard {
+    styleKey: "recording"
+    styleRoot: true
     clip: true
 
     ColumnLayout {
@@ -1712,7 +2342,7 @@ Item {
         NIcon {
           icon: "crosshair"
           pointSize: Style.fontSizeXL
-          color: Color.mPrimary
+          color: root.componentAccent("recording")
         }
 
         ColumnLayout {
@@ -1722,13 +2352,13 @@ Item {
           NText {
             text: root.tr("screenTools")
             font.weight: Style.fontWeightSemiBold
-            color: Color.mOnSurface
+            color: root.componentText("recording", true)
           }
 
           NText {
             text: root.toolkitRecordState === "recording" ? root.tr("recordingNow") : (root.toolkitRecordState === "converting" ? root.tr("recordingConverting") : root.tr("screenToolsSubtitle"))
             pointSize: Style.fontSizeS
-            color: root.toolkitRecording ? Color.mError : Color.mOnSurfaceVariant
+            color: root.toolkitRecording ? Color.mError : root.componentText("recording", false)
           }
         }
       }
@@ -1781,6 +2411,8 @@ Item {
   component ToolkitButton: DashboardCard {
     id: toolkitButton
 
+    styleKey: root.inheritedStyleKey(parent)
+
     property string labelText: ""
     property string iconName: ""
     property bool active: false
@@ -1789,9 +2421,9 @@ Item {
 
     Layout.fillWidth: true
     Layout.preferredHeight: Math.round(32 * root.panelUnit)
-    color: destructive ? Qt.alpha(Color.mError, 0.14) : (active ? Qt.alpha(Color.mPrimary, 0.16) : Qt.alpha(Color.mSurface, 0.42))
+    color: destructive ? Qt.alpha(Color.mError, 0.14) : (active ? Qt.alpha(root.componentAccent(styleKey), 0.16) : root.componentColor(styleKey, "buttonBackground", Qt.alpha(Color.mSurface, 0.42)))
     radius: Style.radiusS
-    border.color: mouseArea.containsMouse ? (destructive ? Color.mError : Color.mPrimary) : "transparent"
+    border.color: borderEffectVisible ? "transparent" : (mouseArea.containsMouse ? (destructive ? Color.mError : root.componentAccent(styleKey)) : "transparent")
     scale: mouseArea.containsMouse ? 1.02 : 1.0
 
     Behavior on border.color {
@@ -1810,13 +2442,13 @@ Item {
       NIcon {
         icon: iconName
         pointSize: Style.fontSizeM
-        color: destructive ? Color.mError : Color.mPrimary
+        color: destructive ? Color.mError : root.componentAccent(toolkitButton.styleKey)
       }
 
       NText {
         Layout.fillWidth: true
         text: labelText
-        color: Color.mOnSurface
+        color: root.componentText(toolkitButton.styleKey, true)
         pointSize: Style.fontSizeS
         font.weight: Style.fontWeightSemiBold
         elide: Text.ElideRight
@@ -1833,6 +2465,8 @@ Item {
   }
 
   component PerformanceCard: DashboardCard {
+    styleKey: "performance"
+    styleRoot: true
     ColumnLayout {
       anchors.fill: parent
       anchors.margins: Style.marginL
@@ -1847,7 +2481,7 @@ Item {
           text: root.tr("performance")
           pointSize: Style.fontSizeL
           font.weight: Style.fontWeightSemiBold
-          color: Color.mOnSurface
+          color: root.componentText("performance", true)
           elide: Text.ElideRight
         }
 
@@ -1941,6 +2575,8 @@ Item {
   }
 
   component PerformanceDetailsCard: DashboardCard {
+    styleKey: "performance"
+    styleRoot: true
     clip: true
 
     ColumnLayout {
@@ -2155,12 +2791,14 @@ Item {
   component DetailMetricTile: DashboardCard {
     id: detailMetric
 
+    styleKey: root.inheritedStyleKey(parent)
+
     property string titleText: ""
     property string valueText: ""
     property string detailText: ""
     property string iconName: ""
     property real ratio: 0
-    property color fillColor: Color.mPrimary
+    property color fillColor: root.componentAccent(styleKey)
 
     Layout.preferredHeight: Math.round(86 * root.panelUnit)
     color: Qt.alpha(Color.mSurface, 0.42)
@@ -2184,13 +2822,13 @@ Item {
 
         NText {
           text: detailMetric.titleText
-          color: Color.mOnSurfaceVariant
+          color: root.componentText(detailMetric.styleKey, false)
           pointSize: Style.fontSizeS
         }
 
         NText {
           text: detailMetric.valueText
-          color: Color.mOnSurface
+          color: root.componentText(detailMetric.styleKey, true)
           pointSize: Style.fontSizeXL
           font.weight: Style.fontWeightSemiBold
         }
@@ -2198,7 +2836,7 @@ Item {
         NText {
           Layout.fillWidth: true
           text: detailMetric.detailText
-          color: Color.mOnSurfaceVariant
+          color: root.componentText(detailMetric.styleKey, false)
           pointSize: Style.fontSizeXS
           elide: Text.ElideRight
         }
@@ -2209,6 +2847,7 @@ Item {
   component HeaderRow: RowLayout {
     property string title: ""
     property string subtitle: ""
+    property string styleKey: root.inheritedStyleKey(parent)
     Layout.fillWidth: true
     spacing: Style.marginM
 
@@ -2217,7 +2856,7 @@ Item {
       text: title
       pointSize: Style.fontSizeL
       font.weight: Style.fontWeightSemiBold
-      color: Color.mOnSurface
+      color: root.componentText(styleKey, true)
       elide: Text.ElideRight
     }
 
@@ -2225,7 +2864,7 @@ Item {
       text: subtitle
       pointSize: Style.fontSizeS
       font.family: Settings.data.ui.fontFixed
-      color: Color.mOnSurfaceVariant
+      color: root.componentText(styleKey, false)
     }
   }
 
@@ -2264,6 +2903,8 @@ Item {
   component StatTile: DashboardCard {
     id: statTile
 
+    styleKey: root.inheritedStyleKey(parent)
+
     property string labelText: ""
     property string valueText: ""
     property string detailText: ""
@@ -2293,21 +2934,21 @@ Item {
 
         NText {
           text: labelText
-          color: Color.mOnSurfaceVariant
+          color: root.componentText(statTile.styleKey, false)
           pointSize: Style.fontSizeS
         }
 
         NText {
           text: valueText
           pointSize: Style.fontSizeXXL
-          color: Color.mOnSurface
+          color: root.componentText(statTile.styleKey, true)
           font.weight: Style.fontWeightSemiBold
         }
 
         NText {
           Layout.fillWidth: true
           text: detailText
-          color: Color.mOnSurfaceVariant
+          color: root.componentText(statTile.styleKey, false)
           pointSize: Style.fontSizeS
           elide: Text.ElideRight
         }
@@ -2316,6 +2957,10 @@ Item {
   }
 
   component MiniMeter: DashboardCard {
+    id: miniMeter
+
+    styleKey: root.inheritedStyleKey(parent)
+
     property string labelText: ""
     property string iconName: ""
     property string valueText: ""
@@ -2337,19 +2982,19 @@ Item {
         NIcon {
           icon: iconName
           pointSize: Style.fontSizeM
-          color: Color.mPrimary
+          color: root.componentAccent(miniMeter.styleKey)
         }
 
         NText {
           Layout.fillWidth: true
           text: labelText
-          color: Color.mOnSurfaceVariant
+          color: root.componentText(miniMeter.styleKey, false)
           pointSize: Style.fontSizeS
         }
 
         NText {
           text: valueText
-          color: Color.mOnSurface
+          color: root.componentText(miniMeter.styleKey, true)
           pointSize: Style.fontSizeS
           font.weight: Style.fontWeightSemiBold
         }
@@ -2365,7 +3010,7 @@ Item {
           width: parent.width * Math.max(0, Math.min(1, ratio))
           height: parent.height
           radius: parent.radius
-          color: Color.mPrimary
+          color: root.componentAccent(miniMeter.styleKey)
 
           Behavior on width {
             NumberAnimation { duration: Style.animationNormal; easing.type: Easing.OutCubic }
@@ -2671,6 +3316,8 @@ Item {
   }
 
   component AudioDetailsCard: DashboardCard {
+    styleKey: "systemControls"
+    styleRoot: true
     clip: true
 
     ColumnLayout {
@@ -2972,6 +3619,8 @@ Item {
   }
 
   component MediaDetailsCard: DashboardCard {
+    styleKey: "media"
+    styleRoot: true
     clip: true
 
     ColumnLayout {
@@ -3362,6 +4011,8 @@ Item {
   }
 
   component SystemControlsCard: DashboardCard {
+    styleKey: "systemControls"
+    styleRoot: true
     ColumnLayout {
       anchors.fill: parent
       anchors.margins: Style.marginL
@@ -3376,7 +4027,7 @@ Item {
           text: root.tr("system")
           pointSize: Style.fontSizeL
           font.weight: Style.fontWeightSemiBold
-          color: Color.mOnSurface
+          color: root.componentText("systemControls", true)
           elide: Text.ElideRight
         }
 
@@ -3697,6 +4348,8 @@ Item {
   }
 
   component NotificationsCard: DashboardCard {
+    styleKey: "notifications"
+    styleRoot: true
     ColumnLayout {
       anchors.fill: parent
       anchors.margins: Style.marginL
@@ -3711,7 +4364,7 @@ Item {
           text: root.tr("notifications")
           pointSize: Style.fontSizeL
           font.weight: Style.fontWeightSemiBold
-          color: Color.mOnSurface
+          color: root.componentText("notifications", true)
           elide: Text.ElideRight
         }
 
@@ -3719,6 +4372,10 @@ Item {
           icon: NotificationService.doNotDisturb ? "bell-off" : "bell"
           tooltipText: root.tr("dnd")
           baseSize: Math.round(30 * root.panelUnit)
+          colorBgHover: root.componentButtonBackground("notifications")
+          colorFg: root.componentText("notifications", true)
+          colorFgHover: root.componentButtonText("notifications")
+          colorBorderHover: root.componentButtonBackground("notifications")
           onClicked: NotificationService.doNotDisturb = !NotificationService.doNotDisturb
         }
 
@@ -3727,6 +4384,10 @@ Item {
           tooltipText: root.tr("clearNotifications")
           baseSize: Math.round(30 * root.panelUnit)
           enabled: NotificationService.historyModel.count > 0
+          colorBgHover: root.componentButtonBackground("notifications")
+          colorFg: root.componentText("notifications", true)
+          colorFgHover: root.componentButtonText("notifications")
+          colorBorderHover: root.componentButtonBackground("notifications")
           onClicked: NotificationService.clearHistory()
         }
 
@@ -3741,7 +4402,7 @@ Item {
         Layout.fillWidth: true
         Layout.fillHeight: true
         text: root.tr("noNotifications")
-        color: Color.mOnSurfaceVariant
+        color: root.componentText("notifications", false)
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter
       }
@@ -3773,6 +4434,8 @@ Item {
   }
 
   component NotificationsDetailsCard: DashboardCard {
+    styleKey: "notifications"
+    styleRoot: true
     clip: true
 
     ColumnLayout {
@@ -4142,10 +4805,12 @@ Item {
   }
 
   component MediaCard: DashboardCard {
+    styleKey: "media"
+    styleRoot: true
     id: mediaCard
 
-    color: root.musicActive ? Qt.alpha(Color.mSurfaceVariant, 0.9) : Qt.alpha(Color.mSurfaceVariant, 0.82)
-    border.color: root.musicActive ? Qt.alpha(Color.mPrimary, 0.32) : Qt.alpha(Color.mOutline, 0.16)
+    color: root.componentColor("media", "background", root.musicActive ? Qt.alpha(Color.mSurfaceVariant, 0.9) : Qt.alpha(Color.mSurfaceVariant, 0.82))
+    border.color: borderEffectVisible ? "transparent" : (root.musicActive ? Qt.alpha(root.componentAccent("media"), 0.32) : Qt.alpha(Color.mOutline, 0.16))
     clip: true
 
     Behavior on color {
@@ -4159,7 +4824,7 @@ Item {
     Rectangle {
       anchors.fill: parent
       radius: mediaCard.radius
-      color: Color.mPrimary
+      color: root.componentAccent("media")
       opacity: root.musicActive ? 0.04 : 0
       Behavior on opacity {
         NumberAnimation { duration: Style.animationNormal; easing.type: Easing.OutCubic }
@@ -4836,6 +5501,8 @@ Item {
   }
 
   component WeatherDetailsCard: DashboardCard {
+    styleKey: "calendar"
+    styleRoot: true
     clip: true
 
     readonly property bool weatherReady: Settings.data.location.weatherEnabled && LocationService.data.weather !== null
@@ -5085,6 +5752,8 @@ Item {
   }
 
   component CalendarDetailsCard: DashboardCard {
+    styleKey: "calendar"
+    styleRoot: true
     clip: true
 
     ColumnLayout {
@@ -5147,6 +5816,8 @@ Item {
 
   component CalendarShell: DashboardCard {
     id: calendarShell
+    styleKey: "calendar"
+    styleRoot: true
 
     clip: true
 
@@ -5215,6 +5886,8 @@ Item {
 
   component ScreenUsageDetailsCard: DashboardCard {
     id: screenUsageDetails
+    styleKey: "screenUsage"
+    styleRoot: true
 
     readonly property var allApps: root.screenUsageTopApps(-1, root.screenUsageRangeDays)
     readonly property int maxAppSeconds: root.screenUsageMaxAppSeconds(allApps)
@@ -5483,25 +6156,37 @@ Item {
           text: I18n.locale.monthName(compactCalendar.calendarMonth, Locale.LongFormat).toUpperCase() + " " + compactCalendar.calendarYear
           pointSize: Style.fontSizeM
           font.weight: Style.fontWeightBold
-          color: Color.mOnSurface
+          color: root.componentText("calendar", true)
           elide: Text.ElideRight
         }
 
         NIconButton {
           icon: "chevron-left"
           baseSize: Math.round(28 * root.panelUnit)
+          colorBgHover: root.componentButtonBackground("calendar")
+          colorFg: root.componentText("calendar", true)
+          colorFgHover: root.componentButtonText("calendar")
+          colorBorderHover: root.componentButtonBackground("calendar")
           onClicked: compactCalendar.navigate(-1)
         }
 
         NIconButton {
           icon: "calendar"
           baseSize: Math.round(28 * root.panelUnit)
+          colorBgHover: root.componentButtonBackground("calendar")
+          colorFg: root.componentText("calendar", true)
+          colorFgHover: root.componentButtonText("calendar")
+          colorBorderHover: root.componentButtonBackground("calendar")
           onClicked: compactCalendar.today()
         }
 
         NIconButton {
           icon: "chevron-right"
           baseSize: Math.round(28 * root.panelUnit)
+          colorBgHover: root.componentButtonBackground("calendar")
+          colorFg: root.componentText("calendar", true)
+          colorFgHover: root.componentButtonText("calendar")
+          colorBorderHover: root.componentButtonBackground("calendar")
           onClicked: compactCalendar.navigate(1)
         }
 
@@ -5525,7 +6210,7 @@ Item {
             Layout.fillWidth: true
             horizontalAlignment: Text.AlignHCenter
             text: I18n.locale.dayName((compactCalendar.firstDayOfWeek + index) % 7, Locale.ShortFormat).substring(0, 2).toUpperCase()
-            color: Color.mPrimary
+            color: root.componentAccent("calendar")
             pointSize: Style.fontSizeXS
             font.weight: Style.fontWeightBold
           }
@@ -5553,12 +6238,12 @@ Item {
               width: Math.min(parent.width, parent.height, Math.round(28 * root.panelUnit))
               height: width
               radius: width / 2
-              color: modelData.today ? Color.mSecondary : "transparent"
+              color: modelData.today ? root.componentButtonBackground("calendar") : "transparent"
 
               NText {
                 anchors.centerIn: parent
                 text: modelData.day
-                color: modelData.today ? Color.mOnSecondary : (modelData.currentMonth ? Color.mOnSurface : Color.mOnSurfaceVariant)
+                color: modelData.today ? root.componentButtonText("calendar") : (modelData.currentMonth ? root.componentText("calendar", true) : root.componentText("calendar", false))
                 opacity: modelData.currentMonth ? 1 : 0.36
                 pointSize: Style.fontSizeS
                 font.weight: modelData.today ? Style.fontWeightBold : Style.fontWeightMedium
@@ -5588,7 +6273,7 @@ Item {
         NIcon {
           icon: "device-desktop"
           pointSize: Style.fontSizeXL
-          color: Color.mPrimary
+          color: root.componentAccent("screenUsage")
         }
 
         ColumnLayout {
@@ -5598,7 +6283,7 @@ Item {
           NText {
             Layout.fillWidth: true
             text: root.tr("screenUsage")
-            color: Color.mOnSurface
+            color: root.componentText("screenUsage", true)
             font.weight: Style.fontWeightSemiBold
             elide: Text.ElideRight
           }
@@ -5606,7 +6291,7 @@ Item {
           NText {
             Layout.fillWidth: true
             text: root.tr("trackedToday")
-            color: Color.mOnSurfaceVariant
+            color: root.componentText("screenUsage", false)
             pointSize: Style.fontSizeXS
             elide: Text.ElideRight
           }
@@ -5614,7 +6299,7 @@ Item {
 
         NText {
           text: root.durationText(root.screenUsageTodayTotal())
-          color: Color.mPrimary
+          color: root.componentAccent("screenUsage")
           pointSize: Style.fontSizeL
           font.weight: Style.fontWeightBold
           font.family: Settings.data.ui.fontFixed
@@ -5656,14 +6341,14 @@ Item {
                   width: Math.max(14, Math.round(18 * root.panelUnit))
                   height: Math.max(Math.round(8 * root.panelUnit), parent.height * modelData.ratio)
                   radius: Style.radiusXS
-                  color: index === 6 ? Color.mPrimary : Qt.alpha(Color.mOnSurfaceVariant, 0.38)
+                  color: index === 6 ? root.componentAccent("screenUsage") : Qt.alpha(root.componentText("screenUsage", false), 0.38)
                 }
               }
 
               NText {
                 Layout.fillWidth: true
                 text: modelData.label
-                color: index === 6 ? Color.mPrimary : Color.mOnSurfaceVariant
+                color: index === 6 ? root.componentAccent("screenUsage") : root.componentText("screenUsage", false)
                 pointSize: Style.fontSizeXXS
                 horizontalAlignment: Text.AlignHCenter
                 elide: Text.ElideRight
@@ -5681,7 +6366,7 @@ Item {
         NText {
           Layout.fillWidth: true
           text: root.tr("topApps")
-          color: Color.mOnSurface
+          color: root.componentText("screenUsage", true)
           font.weight: Style.fontWeightSemiBold
           pointSize: Style.fontSizeS
           elide: Text.ElideRight
