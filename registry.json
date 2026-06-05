@@ -4,7 +4,7 @@
     {
       "id": "raell-dashboard",
       "name": "Raell Dashboard",
-      "version": "1.3.0",
+      "version": "1.3.6",
       "official": false,
       "author": "Raell",
       "description": "A polished personal dashboard for Noctalia Shell with media, system controls, capture tools, weather, calendar, notifications, and visualizers.",
@@ -18,7 +18,7 @@
         "Utility",
         "Hyprland"
       ],
-      "lastUpdated": "2026-06-03T21:37:47-03:00"
+      "lastUpdated": "2026-06-04T22:00:00-03:00"
     },
     {
       "id": "folder-color-sync",

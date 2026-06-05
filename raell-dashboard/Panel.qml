@@ -76,10 +76,14 @@ Item {
   readonly property string microphoneSliderEffect: cfg.microphoneSliderEffect ?? defaults.microphoneSliderEffect ?? "pulse"
   readonly property string avatarMusicEffect: cfg.avatarMusicEffect ?? defaults.avatarMusicEffect ?? "ring"
   readonly property string avatarShape: cfg.avatarShape ?? defaults.avatarShape ?? "circle"
+  readonly property string profileCardShape: cfg.profileCardShape ?? defaults.profileCardShape ?? "rounded"
+  readonly property bool followNoctaliaPerformanceMode: cfg.followNoctaliaPerformanceMode ?? defaults.followNoctaliaPerformanceMode ?? true
+  readonly property bool powerSaverPerformanceMode: cfg.powerSaverPerformanceMode ?? defaults.powerSaverPerformanceMode ?? true
+  readonly property bool dashboardPerformanceMode: (followNoctaliaPerformanceMode && PowerProfileService.noctaliaPerformanceMode) || (powerSaverPerformanceMode && PowerProfileService.available && PowerProfileService.profile === 0)
   readonly property bool musicActive: MediaService.currentPlayer !== null && MediaService.isPlaying
   readonly property string panelSpectrumComponentId: "plugin:raell-dashboard:panel:" + (activeScreen?.name ?? "unknown")
   readonly property bool needsMediaSpectrum: activeDetailView === "media" || (mediaVisualizerEffect !== "" && mediaVisualizerEffect !== "none")
-  readonly property bool needsPanelSpectrum: musicActive && needsMediaSpectrum
+  readonly property bool needsPanelSpectrum: !dashboardPerformanceMode && musicActive && needsMediaSpectrum
   readonly property real maxPanelWidth: Math.max(760, (activeScreen?.width ?? 1280) - Style.marginXL * 4)
   readonly property real maxPanelHeight: Math.max(560, (activeScreen?.height ?? 760) - Style.marginXL * 4)
   readonly property real requestedPanelWidth: panelBaseWidth * Style.uiScaleRatio * localScale
@@ -110,6 +114,8 @@ Item {
   property string lastRecordOutputPath: ""
   property string lastRecordFormat: ""
   property string toolkitRecordState: ""
+  property real localGpuUsage: -1
+  property string localGpuName: ""
   readonly property string screenUsageDirPath: (Quickshell.env("XDG_CACHE_HOME") || Quickshell.env("HOME") + "/.cache") + "/raell-dashboard"
   readonly property string screenUsageFilePath: screenUsageDirPath + "/screen-usage.json"
   property string usageCurrentAppId: ""
@@ -184,6 +190,13 @@ Item {
     pluginApi.saveSettings();
   }
 
+  function openDashboardSettings() {
+    if (!pluginApi?.manifest) {
+      return;
+    }
+    BarService.openPluginSettings(pluginApi?.panelOpenScreen, pluginApi.manifest);
+  }
+
   function compositorName() {
     if (CompositorService.isHyprland)
       return "Hyprland";
@@ -231,6 +244,21 @@ Item {
     return root.profileWallpaperPath !== "" ? "white" : (strong ? Color.mOnSurface : Color.mOnSurfaceVariant);
   }
 
+  function profileCardRadius(width, height) {
+    const shape = String(root.profileCardShape || "rounded");
+    if (shape === "sharp")
+      return Math.max(2, Math.round(4 * root.panelUnit));
+    if (shape === "soft")
+      return Math.round(Style.radiusS * root.panelUnit);
+    if (shape === "pill")
+      return Math.min(width, height) / 2;
+    return Style.radiusM;
+  }
+
+  function innerProfileCardRadius(width, height) {
+    return Math.max(0, root.profileCardRadius(width, height) - Math.max(1, Style.borderS));
+  }
+
   function legacyProfileCoverBorderAnimation() {
     if (profileCoverBorderEffect === "pulse")
       return "pulse";
@@ -269,6 +297,8 @@ Item {
   }
 
   function profileBorderAnimationActive() {
+    if (root.dashboardPerformanceMode)
+      return false;
     if (root.profileCoverBorderAnimation.indexOf("reactive") === 0)
       return root.musicActive;
     return root.profileCoverBorderAnimation !== "static";
@@ -284,7 +314,50 @@ Item {
 
   function componentStyle(componentKey) {
     const styles = root.componentStyles || {};
-    return styles[componentKey] || {};
+    const globalStyle = styles.__global || {};
+    const localStyle = styles[componentKey] || {};
+    const merged = {};
+    root.mergeComponentStyle(merged, globalStyle);
+    root.mergeComponentStyle(merged, localStyle);
+
+    return merged;
+  }
+
+  function mergeComponentStyle(target, source) {
+    if (!source)
+      return;
+
+    const colorFields = ["background", "text", "subtext", "accent", "buttonBackground", "buttonText"];
+    if (source.enabled === true) {
+      target.enabled = true;
+      for (let i = 0; i < colorFields.length; i++) {
+        const field = colorFields[i];
+        if (source[field] !== undefined)
+          target[field] = source[field];
+      }
+    }
+
+    const borderFields = [
+      "borderWidth",
+      "borderScope",
+      "borderColorMode",
+      "borderColorCount",
+      "borderColor1",
+      "borderColor2",
+      "borderColor3",
+      "borderColor4",
+      "borderColor5",
+      "borderAnimation",
+      "borderSpeed"
+    ];
+    if (source.borderEnabled === true) {
+      target.borderEnabled = true;
+      for (let i = 0; i < borderFields.length; i++) {
+        const field = borderFields[i];
+        if (source[field] !== undefined)
+          target[field] = source[field];
+      }
+    }
   }
 
   function componentColor(componentKey, field, fallback) {
@@ -335,6 +408,22 @@ Item {
     return String(style.borderAnimation || "static");
   }
 
+  function anyComponentBorderAnimationActive() {
+    if (root.dashboardPerformanceMode)
+      return false;
+    const styles = root.componentStyles || {};
+    const keys = Object.keys(styles);
+    for (let i = 0; i < keys.length; i++) {
+      const style = styles[keys[i]] || {};
+      const animation = String(style.borderAnimation || "static");
+      if (style.borderEnabled === true && animation !== "static" && animation.indexOf("reactive") !== 0)
+        return true;
+      if (style.borderEnabled === true && animation.indexOf("reactive") === 0 && root.musicActive)
+        return true;
+    }
+    return false;
+  }
+
   function componentBorderSpeed(componentKey) {
     const style = root.componentStyle(componentKey);
     return Number(style.borderSpeed || 1);
@@ -347,6 +436,8 @@ Item {
   }
 
   function componentBorderVisible(componentKey, styleRoot) {
+    if (root.dashboardPerformanceMode)
+      return false;
     if (!root.componentBorderEnabled(componentKey))
       return false;
     const scope = root.componentBorderScope(componentKey);
@@ -810,6 +901,66 @@ Item {
     return monitors[0].brightness || 0;
   }
 
+  function gpuUsagePercent() {
+    const serviceUsage = Number(SystemStatService.gpuUsage);
+    if (!isNaN(serviceUsage) && isFinite(serviceUsage))
+      return root.clamp(serviceUsage, 0, 100);
+    return root.localGpuUsage >= 0 ? root.clamp(root.localGpuUsage, 0, 100) : -1;
+  }
+
+  function gpuUsageRatio() {
+    const usage = root.gpuUsagePercent();
+    return usage >= 0 ? usage / 100 : 0;
+  }
+
+  function gpuUsageText() {
+    const usage = root.gpuUsagePercent();
+    return usage >= 0 ? root.percentText(usage) : "--";
+  }
+
+  function gpuTemperatureText() {
+    if (!SystemStatService.gpuAvailable)
+      return "--";
+    return Math.round(SystemStatService.gpuTemp) + "°C";
+  }
+
+  function gpuCompactText() {
+    if (!SystemStatService.gpuAvailable)
+      return "--";
+    const usage = root.gpuUsageText();
+    const temp = root.gpuTemperatureText();
+    if (usage === "--")
+      return temp;
+    return usage + " · " + temp;
+  }
+
+  function gpuNameText() {
+    if (!SystemStatService.gpuAvailable)
+      return root.tr("disabled");
+    if (root.localGpuName !== "")
+      return root.localGpuName;
+    if (SystemStatService.gpuType === "nvidia")
+      return "NVIDIA GPU";
+    if (SystemStatService.gpuType === "amd")
+      return "AMD GPU";
+    if (SystemStatService.gpuType === "intel")
+      return "Intel GPU";
+    return SystemStatService.gpuType || root.tr("enabled");
+  }
+
+  function gpuUsageFilePath() {
+    if (!SystemStatService.gpuAvailable)
+      return "";
+    const hwmonPath = SystemStatService.gpuTempHwmonPath || "";
+    const devicePath = hwmonPath !== "" ? hwmonPath + "/device" : "";
+
+    if (SystemStatService.gpuType === "amd" && devicePath !== "")
+      return devicePath + "/gpu_busy_percent";
+    if (SystemStatService.gpuType === "intel" && devicePath !== "")
+      return devicePath + "/gt/gt0/busy_percent";
+    return "";
+  }
+
   function activePanelScreen() {
     return pluginApi?.panelOpenScreen || activeScreen;
   }
@@ -1049,7 +1200,7 @@ Item {
 
   Timer {
     interval: 50
-    running: root.musicActive || root.microphoneSignalActive || (root.profileCoverBorder && root.profileBorderAnimationActive())
+    running: !root.dashboardPerformanceMode && (root.musicActive || root.microphoneSignalActive || (root.profileCoverBorder && root.profileBorderAnimationActive()) || root.anyComponentBorderAnimationActive())
     repeat: true
     onTriggered: root.sliderEffectPhase += 0.16
   }
@@ -1138,6 +1289,58 @@ Item {
       root.lastRecordStatus = state;
       root.lastRecordOutputPath = outputPath;
       root.lastRecordFormat = format;
+    }
+  }
+
+  Timer {
+    interval: SystemStatService.gpuIntervalMs || 5000
+    repeat: true
+    running: root.visible && SystemStatService.gpuAvailable
+    triggeredOnStart: true
+    onTriggered: {
+      if (SystemStatService.gpuUsage !== undefined)
+        return;
+
+      if (SystemStatService.gpuType === "nvidia") {
+        if (!gpuUsageNvidiaProcess.running)
+          gpuUsageNvidiaProcess.running = true;
+        return;
+      }
+
+      const path = root.gpuUsageFilePath();
+      if (path !== "") {
+        gpuUsageFile.path = path;
+        gpuUsageFile.reload();
+      }
+    }
+  }
+
+  FileView {
+    id: gpuUsageFile
+    printErrors: false
+    onLoaded: {
+      const value = Number(text().trim());
+      root.localGpuUsage = !isNaN(value) && isFinite(value) ? root.clamp(value, 0, 100) : -1;
+    }
+    onLoadFailed: function (error) {
+      root.localGpuUsage = -1;
+    }
+  }
+
+  Process {
+    id: gpuUsageNvidiaProcess
+    command: ["nvidia-smi", "--query-gpu=name,utilization.gpu", "--format=csv,noheader,nounits"]
+    running: false
+    stdout: StdioCollector {
+      onStreamFinished: {
+        const line = text.trim().split("\n")[0] || "";
+        const parts = line.split(",");
+        if (parts.length > 1)
+          root.localGpuName = parts[0].trim();
+        const rawValue = parts.length > 1 ? parts[1] : parts[0];
+        const value = Number(String(rawValue || "").trim());
+        root.localGpuUsage = !isNaN(value) && isFinite(value) ? root.clamp(value, 0, 100) : -1;
+      }
     }
   }
 
@@ -1297,7 +1500,7 @@ Item {
             Layout.preferredHeight: Math.round((root.toolkitRecording ? 194 : 164) * root.panelUnit)
 
             Behavior on Layout.preferredHeight {
-              NumberAnimation { duration: Style.animationNormal; easing.type: Easing.OutCubic }
+              NumberAnimation { duration: root.dashboardPerformanceMode ? 0 : Style.animationNormal; easing.type: Easing.OutCubic }
             }
           }
         }
@@ -1402,14 +1605,64 @@ Item {
   }
 
   component DashboardCard: NBox {
+    id: dashboardCard
+
     property string styleKey: root.inheritedStyleKey(parent)
     property bool styleRoot: false
+    property bool detailTransition: false
+    property string detailTransitionDirection: "right"
+    property real detailOffset: 0
     readonly property bool borderEffectVisible: root.componentBorderVisible(styleKey, styleRoot)
 
     color: styleKey !== "" ? root.componentBackground(styleKey) : Qt.alpha(Color.mSurfaceVariant, 0.82)
     radius: Style.radiusM
-    border.color: borderEffectVisible ? "transparent" : Qt.alpha(Color.mOutline, 0.16)
-    border.width: borderEffectVisible ? 0 : Style.borderS
+    border.color: borderEffectVisible ? Qt.alpha(root.componentAccent(styleKey), 0.42) : Qt.alpha(Color.mOutline, 0.16)
+    border.width: borderEffectVisible ? Math.max(1, Style.borderS) : Style.borderS
+
+    transform: Translate {
+      x: dashboardCard.detailOffset
+    }
+
+    onVisibleChanged: {
+      if (visible && detailTransition && !root.dashboardPerformanceMode) {
+        detailEnterAnimation.restart();
+      } else if (visible && detailTransition) {
+        opacity = 1;
+        scale = 1;
+        detailOffset = 0;
+      }
+    }
+
+    ParallelAnimation {
+      id: detailEnterAnimation
+
+      NumberAnimation {
+        target: dashboardCard
+        property: "opacity"
+        from: 0
+        to: 1
+        duration: root.dashboardPerformanceMode ? 0 : Style.animationNormal
+        easing.type: Easing.OutCubic
+      }
+
+      NumberAnimation {
+        target: dashboardCard
+        property: "scale"
+        from: 0.985
+        to: 1
+        duration: root.dashboardPerformanceMode ? 0 : Style.animationNormal
+        easing.type: Easing.OutCubic
+      }
+
+      NumberAnimation {
+        target: dashboardCard
+        property: "detailOffset"
+        from: dashboardCard.detailTransitionDirection === "left" ? -Math.round(22 * root.panelUnit) : Math.round(22 * root.panelUnit)
+        to: 0
+        duration: root.dashboardPerformanceMode ? 0 : Style.animationNormal
+        easing.type: Easing.OutCubic
+      }
+    }
 
     ComponentBorderCanvas {
       anchors.fill: parent
@@ -1524,6 +1777,13 @@ Item {
       ctx.fill();
     }
 
+    function applyDash(ctx, pattern, offset) {
+      if (typeof ctx.setLineDash !== "function")
+        return;
+      ctx.setLineDash(pattern);
+      ctx.lineDashOffset = offset || 0;
+    }
+
     onPaint: {
       const ctx = getContext("2d");
       ctx.clearRect(0, 0, width, height);
@@ -1535,14 +1795,35 @@ Item {
       const colors = borderColors && borderColors.length > 0 ? borderColors : [Color.mPrimary];
       const energy = reactive ? root.spectrumAverage() : 0;
       const alpha = reactive ? root.clamp(0.48 + energy * 0.46, 0.48, 0.94) : 0.86;
-      const flow = animation === "flow" || animation === "flowEase" || animation === "spark" || animation === "reactiveFlow" || animation === "reactiveSpark";
+      const flow = animation === "flow" || animation === "flowEase" || animation === "spark" || animation === "reactiveFlow" || animation === "reactiveSpark" || animation === "scan" || animation === "profileAurora" || animation === "profileSpotlight";
       const fade = animation === "fade" || animation === "reactivePulse";
       const raw = phase * (flow ? 0.035 : 0.16) * animationSpeed;
       const eased = raw + Math.sin(raw * 1.6) * 0.42;
       const p = animation === "flowEase" ? eased : raw;
       const radius = Math.max(0, Number(parent?.radius || Style.radiusM) - lineWidth / 2);
+      const pulse = 0.5 + Math.sin(p * 2.4) * 0.5;
+      const pathWidth = Math.max(1, (width - lineWidth) * 2 + (height - lineWidth) * 2);
+      const movingDash = animation === "chase";
+      const comet = animation === "comet";
+      const neon = animation === "neon";
+      const corners = animation === "corners";
+      const orbitDots = animation === "orbitDots";
+      const scan = animation === "scan";
 
-      if (flow && colors.length > 1) {
+      if (neon) {
+        ctx.shadowColor = rgba(colors[0], 0.45 + pulse * 0.28);
+        ctx.shadowBlur = Math.max(6, lineWidth * (2.6 + pulse * 2.2));
+      }
+
+      if (scan && colors.length > 1) {
+        const sweep = ((p * 0.22) % 1 + 1) % 1;
+        const gradient = ctx.createLinearGradient(width * (sweep - 0.45), 0, width * (sweep + 0.45), height);
+        gradient.addColorStop(0, rgba(colors[0], 0.08));
+        gradient.addColorStop(0.46, rgba(colors[1 % colors.length], alpha));
+        gradient.addColorStop(0.54, rgba(colors[2 % colors.length], alpha));
+        gradient.addColorStop(1, rgba(colors[0], 0.08));
+        ctx.strokeStyle = gradient;
+      } else if (flow && colors.length > 1) {
         const angle = p % (Math.PI * 2);
         const cx = width / 2;
         const cy = height / 2;
@@ -1560,17 +1841,55 @@ Item {
       }
 
       ctx.lineWidth = lineWidth;
-      animation === "reactivePulse" ? ctx.setLineDash([Math.max(8, lineWidth * 4), Math.max(5, lineWidth * 2)]) : ctx.setLineDash([]);
+      if (animation === "reactivePulse")
+        applyDash(ctx, [Math.max(8, lineWidth * 4), Math.max(5, lineWidth * 2)], -(p * 52));
+      else if (movingDash)
+        applyDash(ctx, [Math.max(10, lineWidth * 5), Math.max(8, lineWidth * 4)], -(p * 52));
+      else if (comet)
+        applyDash(ctx, [Math.max(24, pathWidth * 0.12), Math.max(36, pathWidth * 0.68)], -(p * 52));
+      else
+        applyDash(ctx, [], 0);
       roundedRect(ctx, inset, inset, width - lineWidth, height - lineWidth, radius);
       ctx.stroke();
+      ctx.shadowBlur = 0;
+      applyDash(ctx, [], 0);
 
-      if (animation === "spark" || animation === "reactiveSpark") {
+      if (corners) {
+        const corner = Math.min(width, height) * 0.22;
+        ctx.strokeStyle = rgba(colors[1 % colors.length], 0.48 + pulse * 0.32);
+        ctx.lineWidth = lineWidth + 1;
+        ctx.lineCap = "round";
+        for (let i = 0; i < 4; i++) {
+          const left = i === 0 || i === 3;
+          const topSide = i < 2;
+          const sx = left ? inset + radius * 0.55 : width - inset - radius * 0.55;
+          const sy = topSide ? inset : height - inset;
+          ctx.beginPath();
+          ctx.moveTo(sx, sy);
+          ctx.lineTo(left ? Math.min(sx + corner, width - inset) : Math.max(sx - corner, inset), sy);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(left ? inset : width - inset, topSide ? inset + radius * 0.55 : height - inset - radius * 0.55);
+          ctx.lineTo(left ? inset : width - inset, topSide ? Math.min(inset + radius * 0.55 + corner, height - inset) : Math.max(height - inset - radius * 0.55 - corner, inset));
+          ctx.stroke();
+        }
+      }
+
+      if (animation === "spark" || animation === "reactiveSpark" || orbitDots) {
         const sparkCount = animation === "reactiveSpark" ? 5 : 7;
         const boost = animation === "reactiveSpark" ? root.clamp(0.45 + energy * 0.9, 0.45, 1.15) : 0.85;
         for (let i = 0; i < sparkCount; i++) {
           const local = (p * 0.16 + i / sparkCount) % 1;
           const flicker = 0.45 + 0.55 * Math.abs(Math.sin((p + i * 1.71) * 2.4));
-          drawSpark(ctx, local, Math.max(3, lineWidth * (1.4 + flicker)) * boost, colors[i % colors.length], 0.18 + flicker * 0.42, inset + lineWidth * 0.4, radius);
+          if (orbitDots) {
+            const point = borderPoint(local, inset + lineWidth * 0.35, radius);
+            ctx.fillStyle = rgba(colors[i % colors.length], 0.26 + flicker * 0.5);
+            ctx.beginPath();
+            ctx.arc(point.x, point.y, Math.max(2, lineWidth * (0.75 + flicker * 0.6)), 0, Math.PI * 2);
+            ctx.fill();
+          } else {
+            drawSpark(ctx, local, Math.max(3, lineWidth * (1.4 + flicker)) * boost, colors[i % colors.length], 0.18 + flicker * 0.42, inset + lineWidth * 0.4, radius);
+          }
         }
       }
     }
@@ -1600,7 +1919,7 @@ Item {
       border.color: submoduleHover.hovered ? root.componentButtonBackground(submoduleButton.styleKey) : Qt.alpha(root.componentButtonBackground(submoduleButton.styleKey), 0.34)
 
       Behavior on color {
-        ColorAnimation { duration: Style.animationFast; easing.type: Easing.OutCubic }
+        ColorAnimation { duration: root.dashboardPerformanceMode ? 0 : Style.animationFast; easing.type: Easing.OutCubic }
       }
 
       RowLayout {
@@ -1646,14 +1965,17 @@ Item {
     styleKey: "profile"
     styleRoot: true
     clip: true
+    radius: root.profileCardRadius(width, height)
     readonly property bool coverIsAnimated: root.profileWallpaperPath.toLowerCase().endsWith(".gif")
     readonly property bool coverBlurActive: root.profileCoverBlurEnabled && root.profileCoverBlur > 0
+    readonly property real coverRadius: root.innerProfileCardRadius(width, height)
 
     ReactiveRoundedImage {
       id: profileCoverImage
       anchors.fill: parent
+      anchors.margins: Math.max(1, Style.borderS)
       visible: root.profileWallpaperPath !== ""
-      radius: Style.radiusM
+      radius: profileCard.coverRadius
       imagePath: root.profileWallpaperPath
       fallbackIcon: ""
     }
@@ -1661,6 +1983,7 @@ Item {
     Item {
       id: profileCoverBlurLayer
       anchors.fill: parent
+      anchors.margins: Math.max(1, Style.borderS)
       visible: root.profileWallpaperPath !== "" && profileCard.coverBlurActive
       layer.enabled: visible
       layer.smooth: true
@@ -1675,7 +1998,7 @@ Item {
           sourceItem: Rectangle {
             width: profileCoverBlurLayer.width
             height: profileCoverBlurLayer.height
-            radius: Style.radiusM
+            radius: profileCard.coverRadius
             color: "white"
           }
         }
@@ -1704,7 +2027,7 @@ Item {
         AnimatedImage {
           source: root.profileWallpaperPath
           fillMode: Image.PreserveAspectCrop
-          playing: true
+          playing: !root.dashboardPerformanceMode
           smooth: true
           mipmap: true
           asynchronous: true
@@ -1715,15 +2038,16 @@ Item {
 
     Rectangle {
       anchors.fill: parent
+      anchors.margins: Math.max(1, Style.borderS)
       visible: root.profileWallpaperPath !== "" && root.profileCoverOverlayEnabled && root.profileCoverOverlay > 0
-      radius: Style.radiusM
+      radius: profileCard.coverRadius
       color: Qt.rgba(0, 0, 0, root.clamp(root.profileCoverOverlay, 0, 0.88))
     }
 
     Canvas {
       id: profileCoverBorderCanvas
       anchors.fill: parent
-      visible: root.profileCoverBorder && root.profileCoverBorderWidth > 0
+      visible: !root.dashboardPerformanceMode && root.profileCoverBorder && root.profileCoverBorderWidth > 0
       opacity: 0.84
       z: 20
       antialiasing: true
@@ -1733,6 +2057,7 @@ Item {
 
       onBorderColorsChanged: requestPaint()
       onPhaseChanged: requestPaint()
+      onVisibleChanged: requestPaint()
       onWidthChanged: requestPaint()
       onHeightChanged: requestPaint()
 
@@ -1814,6 +2139,13 @@ Item {
         ctx.fill();
       }
 
+      function applyDash(ctx, pattern, offset) {
+        if (typeof ctx.setLineDash !== "function")
+          return;
+        ctx.setLineDash(pattern);
+        ctx.lineDashOffset = offset || 0;
+      }
+
       onPaint: {
         const ctx = getContext("2d");
         ctx.clearRect(0, 0, width, height);
@@ -1823,18 +2155,49 @@ Item {
         const lineWidth = Math.max(1, Math.round(root.profileCoverBorderWidth * root.panelUnit));
         const inset = lineWidth / 2;
         const colors = borderColors && borderColors.length > 0 ? borderColors : [Color.mPrimary];
-        const reactive = root.profileCoverBorderAnimation.indexOf("reactive") === 0;
+        const animation = root.profileCoverBorderAnimation;
+        const reactive = animation.indexOf("reactive") === 0;
         const energy = reactive ? root.spectrumAverage() : 0;
         const alpha = reactive ? root.clamp(0.48 + energy * 0.46, 0.48, 0.94) : 0.86;
-        const flow = root.profileCoverBorderAnimation === "flow" || root.profileCoverBorderAnimation === "flowEase" || root.profileCoverBorderAnimation === "spark" || root.profileCoverBorderAnimation === "reactiveFlow" || root.profileCoverBorderAnimation === "reactiveSpark";
-        const fade = root.profileCoverBorderAnimation === "fade" || root.profileCoverBorderAnimation === "reactivePulse";
+        const flow = animation === "flow" || animation === "flowEase" || animation === "spark" || animation === "reactiveFlow" || animation === "reactiveSpark" || animation === "scan" || animation === "profileAurora" || animation === "profileSpotlight";
+        const fade = animation === "fade" || animation === "reactivePulse";
         const speed = root.clamp(root.profileCoverBorderSpeed, 0.15, 3);
         const raw = phase * (flow ? 0.035 : 0.16) * speed;
         const eased = raw + Math.sin(raw * 1.6) * 0.42;
-        const p = root.profileCoverBorderAnimation === "flowEase" ? eased : raw;
-        const radius = Math.max(0, Style.radiusM - lineWidth / 2);
+        const p = animation === "flowEase" ? eased : raw;
+        const radius = Math.max(0, root.profileCardRadius(width, height) - lineWidth / 2);
+        const pulse = 0.5 + Math.sin(p * 2.4) * 0.5;
+        const pathWidth = Math.max(1, (width - lineWidth) * 2 + (height - lineWidth) * 2);
+        const movingDash = animation === "chase";
+        const comet = animation === "comet";
+        const neon = animation === "neon";
+        const corners = animation === "corners";
+        const orbitDots = animation === "orbitDots";
+        const scan = animation === "scan";
+        const aurora = animation === "profileAurora";
+        const halo = animation === "profileHalo";
+        const heartbeat = animation === "profileHeartbeat";
+        const spotlight = animation === "profileSpotlight";
 
-        if (flow && colors.length > 1) {
+        if (neon || heartbeat) {
+          ctx.shadowColor = rgba(colors[0], heartbeat ? 0.52 + pulse * 0.32 : 0.45 + pulse * 0.28);
+          ctx.shadowBlur = Math.max(7, lineWidth * (heartbeat ? 4.4 + pulse * 2.4 : 2.6 + pulse * 2.2));
+        }
+
+        if ((scan || spotlight) && colors.length > 1) {
+          const sweep = ((p * 0.22) % 1 + 1) % 1;
+          const gradient = ctx.createLinearGradient(width * (sweep - 0.45), 0, width * (sweep + 0.45), height);
+          gradient.addColorStop(0, rgba(colors[0], spotlight ? 0.04 : 0.08));
+          gradient.addColorStop(0.46, rgba(colors[1 % colors.length], spotlight ? 0.82 : alpha));
+          gradient.addColorStop(0.54, rgba(colors[2 % colors.length], spotlight ? 0.96 : alpha));
+          gradient.addColorStop(1, rgba(colors[0], spotlight ? 0.04 : 0.08));
+          ctx.strokeStyle = gradient;
+        } else if (aurora && colors.length > 1) {
+          const gradient = ctx.createLinearGradient(0, height * (0.18 + pulse * 0.14), width, height * (0.82 - pulse * 0.14));
+          for (let i = 0; i < colors.length; i++)
+            gradient.addColorStop(i / Math.max(1, colors.length - 1), rgba(colors[(i + Math.floor(Math.abs(p))) % colors.length], 0.48 + pulse * 0.28));
+          ctx.strokeStyle = gradient;
+        } else if (flow && colors.length > 1) {
           const angle = p % (Math.PI * 2);
           const cx = width / 2;
           const cy = height / 2;
@@ -1852,27 +2215,75 @@ Item {
         }
 
         ctx.lineWidth = lineWidth;
-        root.profileCoverBorderAnimation === "reactivePulse" ? ctx.setLineDash([Math.max(8, lineWidth * 4), Math.max(5, lineWidth * 2)]) : ctx.setLineDash([]);
+        if (animation === "reactivePulse")
+          applyDash(ctx, [Math.max(8, lineWidth * 4), Math.max(5, lineWidth * 2)], -(p * 52));
+        else if (movingDash)
+          applyDash(ctx, [Math.max(10, lineWidth * 5), Math.max(8, lineWidth * 4)], -(p * 52));
+        else if (comet)
+          applyDash(ctx, [Math.max(24, pathWidth * 0.12), Math.max(36, pathWidth * 0.68)], -(p * 52));
+        else
+          applyDash(ctx, [], 0);
         roundedRect(ctx, inset, inset, width - lineWidth, height - lineWidth, radius);
         ctx.stroke();
+        ctx.shadowBlur = 0;
+        applyDash(ctx, [], 0);
 
-        if (root.profileCoverBorderAnimation === "spark" || root.profileCoverBorderAnimation === "reactiveSpark") {
-          const sparkCount = root.profileCoverBorderAnimation === "reactiveSpark" ? 5 : 7;
-          const boost = root.profileCoverBorderAnimation === "reactiveSpark" ? root.clamp(0.45 + energy * 0.9, 0.45, 1.15) : 0.85;
+        if (halo) {
+          const haloGradient = ctx.createRadialGradient(width / 2, height / 2, Math.min(width, height) * 0.18, width / 2, height / 2, Math.max(width, height) * 0.58);
+          haloGradient.addColorStop(0, rgba(colors[0], 0));
+          haloGradient.addColorStop(0.72, rgba(colors[1 % colors.length], 0.06 + pulse * 0.08));
+          haloGradient.addColorStop(1, rgba(colors[2 % colors.length], 0.18 + pulse * 0.12));
+          ctx.fillStyle = haloGradient;
+          roundedRect(ctx, inset + lineWidth, inset + lineWidth, width - lineWidth * 3, height - lineWidth * 3, Math.max(0, radius - lineWidth));
+          ctx.fill();
+        }
+
+        if (corners) {
+          const corner = Math.min(width, height) * 0.22;
+          ctx.strokeStyle = rgba(colors[1 % colors.length], 0.48 + pulse * 0.32);
+          ctx.lineWidth = lineWidth + 1;
+          ctx.lineCap = "round";
+          for (let i = 0; i < 4; i++) {
+            const left = i === 0 || i === 3;
+            const topSide = i < 2;
+            const sx = left ? inset + radius * 0.55 : width - inset - radius * 0.55;
+            const sy = topSide ? inset : height - inset;
+            ctx.beginPath();
+            ctx.moveTo(sx, sy);
+            ctx.lineTo(left ? Math.min(sx + corner, width - inset) : Math.max(sx - corner, inset), sy);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(left ? inset : width - inset, topSide ? inset + radius * 0.55 : height - inset - radius * 0.55);
+            ctx.lineTo(left ? inset : width - inset, topSide ? Math.min(inset + radius * 0.55 + corner, height - inset) : Math.max(height - inset - radius * 0.55 - corner, inset));
+            ctx.stroke();
+          }
+        }
+
+        if (animation === "spark" || animation === "reactiveSpark" || orbitDots) {
+          const sparkCount = animation === "reactiveSpark" ? 5 : 7;
+          const boost = animation === "reactiveSpark" ? root.clamp(0.45 + energy * 0.9, 0.45, 1.15) : 0.85;
           for (let i = 0; i < sparkCount; i++) {
             const local = (p * 0.16 + i / sparkCount) % 1;
             const flicker = 0.45 + 0.55 * Math.abs(Math.sin((p + i * 1.71) * 2.4));
             const color = colors[i % colors.length];
-            drawSpark(ctx, local, Math.max(3, lineWidth * (1.4 + flicker)) * boost, color, 0.18 + flicker * 0.42, inset + lineWidth * 0.4, radius);
+            if (orbitDots) {
+              const point = borderPoint(local, inset + lineWidth * 0.35, radius);
+              ctx.fillStyle = rgba(color, 0.26 + flicker * 0.5);
+              ctx.beginPath();
+              ctx.arc(point.x, point.y, Math.max(2, lineWidth * (0.75 + flicker * 0.6)), 0, Math.PI * 2);
+              ctx.fill();
+            } else {
+              drawSpark(ctx, local, Math.max(3, lineWidth * (1.4 + flicker)) * boost, color, 0.18 + flicker * 0.42, inset + lineWidth * 0.4, radius);
+            }
           }
         }
       }
 
       SequentialAnimation on scale {
-        running: root.profileCoverBorderAnimation === "pulse" || root.profileCoverBorderAnimation === "reactivePulse"
+        running: !root.dashboardPerformanceMode && (root.profileCoverBorderAnimation === "pulse" || root.profileCoverBorderAnimation === "reactivePulse" || root.profileCoverBorderAnimation === "profileHeartbeat")
         loops: Animation.Infinite
-        NumberAnimation { to: 1.012; duration: 760; easing.type: Easing.InOutSine }
-        NumberAnimation { to: 1.0; duration: 820; easing.type: Easing.InOutSine }
+        NumberAnimation { to: root.profileCoverBorderAnimation === "profileHeartbeat" ? 1.018 : 1.012; duration: root.profileCoverBorderAnimation === "profileHeartbeat" ? 340 : 760; easing.type: Easing.OutCubic }
+        NumberAnimation { to: 1.0; duration: root.profileCoverBorderAnimation === "profileHeartbeat" ? 620 : 820; easing.type: Easing.InOutSine }
       }
     }
 
@@ -1897,10 +2308,11 @@ Item {
 
           readonly property bool circleAvatar: root.avatarShape !== "rounded"
           readonly property real avatarRadius: circleAvatar ? width / 2 : Math.round(Style.radiusL * root.panelUnit)
-          readonly property bool ringEffect: root.musicActive && (root.avatarMusicEffect === "ring" || root.avatarMusicEffect === "both" || root.avatarMusicEffect === "studio")
-          readonly property bool morphEffect: root.musicActive && (root.avatarMusicEffect === "morph" || root.avatarMusicEffect === "both" || root.avatarMusicEffect === "studio")
-          readonly property bool glowEffect: root.musicActive && (root.avatarMusicEffect === "glow" || root.avatarMusicEffect === "studio")
-          readonly property bool orbitEffect: root.musicActive && (root.avatarMusicEffect === "orbit" || root.avatarMusicEffect === "studio")
+          readonly property bool effectsAllowed: root.musicActive && !root.dashboardPerformanceMode
+          readonly property bool ringEffect: effectsAllowed && (root.avatarMusicEffect === "ring" || root.avatarMusicEffect === "both" || root.avatarMusicEffect === "studio")
+          readonly property bool morphEffect: effectsAllowed && (root.avatarMusicEffect === "morph" || root.avatarMusicEffect === "both" || root.avatarMusicEffect === "studio")
+          readonly property bool glowEffect: effectsAllowed && (root.avatarMusicEffect === "glow" || root.avatarMusicEffect === "studio")
+          readonly property bool orbitEffect: effectsAllowed && (root.avatarMusicEffect === "orbit" || root.avatarMusicEffect === "studio")
 
           Rectangle {
             anchors.centerIn: parent
@@ -1918,7 +2330,7 @@ Item {
             }
 
             Behavior on opacity {
-              NumberAnimation { duration: Style.animationNormal; easing.type: Easing.OutCubic }
+              NumberAnimation { duration: root.dashboardPerformanceMode ? 0 : Style.animationNormal; easing.type: Easing.OutCubic }
             }
           }
 
@@ -2177,13 +2589,13 @@ Item {
 
         ActionTile {
           labelText: root.tr("game")
-          detailText: root.tr("openPanel")
-          secondaryIcon: "activity"
-          secondaryTooltip: root.tr("systemDetails")
+          detailText: PowerProfileService.available ? PowerProfileService.getName() : root.tr("disabled")
+          secondaryIcon: PowerProfileService.available ? PowerProfileService.getIcon() : "battery-off"
+          secondaryTooltip: root.tr("cyclePowerProfile")
           iconName: "device-gamepad-2"
           active: PowerProfileService.noctaliaPerformanceMode
           onTriggered: PowerProfileService.toggleNoctaliaPerformance()
-          onSecondaryTriggered: root.toggleNativePanel("systemStatsPanel")
+          onSecondaryTriggered: PowerProfileService.cycleProfile()
         }
 
         ActionTile {
@@ -2201,6 +2613,8 @@ Item {
           labelText: root.tr("settings")
           detailText: root.tr("openPanel")
           iconName: "settings"
+          secondaryIcon: "adjustments-horizontal"
+          secondaryTooltip: root.tr("dashboardSettings")
           onTriggered: {
             const panel = PanelService.getPanel("settingsPanel", pluginApi?.panelOpenScreen);
             if (panel) {
@@ -2208,13 +2622,17 @@ Item {
               panel.open();
             }
           }
+          onSecondaryTriggered: root.openDashboardSettings()
         }
 
         ActionTile {
           labelText: root.tr("wallpapers")
           detailText: root.tr("openPanel")
           iconName: "wallpaper-selector"
+          secondaryIcon: Settings.data.colorSchemes.darkMode ? "sun" : "moon"
+          secondaryTooltip: Settings.data.colorSchemes.darkMode ? root.tr("switchToLightMode") : root.tr("switchToDarkMode")
           onTriggered: root.openWallpaperSelector()
+          onSecondaryTriggered: Settings.data.colorSchemes.darkMode = !Settings.data.colorSchemes.darkMode
         }
       }
     }
@@ -2240,18 +2658,18 @@ Item {
     Layout.preferredHeight: hoverHandler.hovered ? Math.round(86 * root.panelUnit) : Math.round(58 * root.panelUnit)
     color: active ? Qt.alpha(root.componentAccent(styleKey), 0.18) : root.componentColor(styleKey, "buttonBackground", Qt.alpha(Color.mSurface, 0.45))
     radius: Style.radiusS
-    border.color: borderEffectVisible ? "transparent" : (active ? Qt.alpha(root.componentAccent(styleKey), 0.45) : "transparent")
+    border.color: borderEffectVisible ? Qt.alpha(root.componentAccent(styleKey), 0.48) : (active ? Qt.alpha(root.componentAccent(styleKey), 0.45) : "transparent")
 
     Behavior on Layout.preferredHeight {
-      NumberAnimation { duration: Style.animationNormal; easing.type: Easing.OutCubic }
+      NumberAnimation { duration: root.dashboardPerformanceMode ? 0 : Style.animationNormal; easing.type: Easing.OutCubic }
     }
 
     Behavior on color {
-      ColorAnimation { duration: Style.animationNormal; easing.type: Easing.OutCubic }
+      ColorAnimation { duration: root.dashboardPerformanceMode ? 0 : Style.animationNormal; easing.type: Easing.OutCubic }
     }
 
     Behavior on border.color {
-      ColorAnimation { duration: Style.animationNormal; easing.type: Easing.OutCubic }
+      ColorAnimation { duration: root.dashboardPerformanceMode ? 0 : Style.animationNormal; easing.type: Easing.OutCubic }
     }
 
     HoverHandler {
@@ -2292,8 +2710,8 @@ Item {
 
       RowLayout {
         Layout.fillWidth: true
-        visible: hoverHandler.hovered
         opacity: hoverHandler.hovered ? 1 : 0
+        enabled: hoverHandler.hovered
         spacing: Style.marginS
 
         NText {
@@ -2423,15 +2841,15 @@ Item {
     Layout.preferredHeight: Math.round(32 * root.panelUnit)
     color: destructive ? Qt.alpha(Color.mError, 0.14) : (active ? Qt.alpha(root.componentAccent(styleKey), 0.16) : root.componentColor(styleKey, "buttonBackground", Qt.alpha(Color.mSurface, 0.42)))
     radius: Style.radiusS
-    border.color: borderEffectVisible ? "transparent" : (mouseArea.containsMouse ? (destructive ? Color.mError : root.componentAccent(styleKey)) : "transparent")
+    border.color: borderEffectVisible ? Qt.alpha(destructive ? Color.mError : root.componentAccent(styleKey), 0.5) : (mouseArea.containsMouse ? (destructive ? Color.mError : root.componentAccent(styleKey)) : "transparent")
     scale: mouseArea.containsMouse ? 1.02 : 1.0
 
     Behavior on border.color {
-      ColorAnimation { duration: Style.animationFast; easing.type: Easing.OutCubic }
+      ColorAnimation { duration: root.dashboardPerformanceMode ? 0 : Style.animationFast; easing.type: Easing.OutCubic }
     }
 
     Behavior on scale {
-      NumberAnimation { duration: Style.animationFast; easing.type: Easing.OutCubic }
+      NumberAnimation { duration: root.dashboardPerformanceMode ? 0 : Style.animationFast; easing.type: Easing.OutCubic }
     }
 
     RowLayout {
@@ -2528,8 +2946,10 @@ Item {
           Layout.preferredHeight: Math.round(76 * root.panelUnit)
           labelText: root.tr("gpu")
           iconName: "device-desktop"
-          valueText: SystemStatService.gpuAvailable ? Math.round(SystemStatService.gpuTemp) + "°C" : "--"
-          ratio: SystemStatService.gpuAvailable ? Math.min(1, SystemStatService.gpuTemp / 100) : 0
+          valueText: root.gpuCompactText()
+          detailText: root.gpuNameText()
+          ratio: root.gpuUsageRatio()
+          fillColor: SystemStatService.gpuColor
         }
       }
 
@@ -2577,6 +2997,8 @@ Item {
   component PerformanceDetailsCard: DashboardCard {
     styleKey: "performance"
     styleRoot: true
+    detailTransition: true
+    detailTransitionDirection: "right"
     clip: true
 
     ColumnLayout {
@@ -2651,10 +3073,10 @@ Item {
         DetailMetricTile {
           Layout.fillWidth: true
           titleText: root.tr("gpu")
-          valueText: SystemStatService.gpuAvailable ? Math.round(SystemStatService.gpuTemp) + "°C" : "--"
-          detailText: SystemStatService.gpuAvailable ? (SystemStatService.gpuType || root.tr("enabled")) : root.tr("disabled")
+          valueText: root.gpuCompactText()
+          detailText: root.gpuNameText()
           iconName: "device-desktop"
-          ratio: SystemStatService.gpuAvailable ? Math.min(1, SystemStatService.gpuTemp / 100) : 0
+          ratio: root.gpuUsageRatio()
           fillColor: SystemStatService.gpuColor
         }
       }
@@ -2888,7 +3310,7 @@ Item {
         color: index === pageDots.currentIndex ? Color.mPrimary : Qt.alpha(Color.mOnSurfaceVariant, 0.36)
 
         Behavior on width {
-          NumberAnimation { duration: Style.animationFast; easing.type: Easing.OutCubic }
+          NumberAnimation { duration: root.dashboardPerformanceMode ? 0 : Style.animationFast; easing.type: Easing.OutCubic }
         }
 
         MouseArea {
@@ -2964,16 +3386,24 @@ Item {
     property string labelText: ""
     property string iconName: ""
     property string valueText: ""
+    property string detailText: ""
     property real ratio: 0
+    property color fillColor: root.componentAccent(styleKey)
+    readonly property real safeRatio: Math.max(0, Math.min(1, ratio))
 
     Layout.preferredHeight: Math.round(62 * root.panelUnit)
     color: Qt.alpha(Color.mSurface, 0.42)
     radius: Style.radiusS
+    border.color: borderEffectVisible ? Qt.alpha(fillColor, 0.36) : Qt.alpha(fillColor, 0.08 + safeRatio * 0.16)
+
+    Behavior on border.color {
+      ColorAnimation { duration: root.dashboardPerformanceMode ? 0 : Style.animationNormal; easing.type: Easing.OutCubic }
+    }
 
     ColumnLayout {
       anchors.fill: parent
       anchors.margins: Style.marginM
-      spacing: Style.marginS
+      spacing: detailText !== "" ? Style.marginXS : Style.marginS
 
       RowLayout {
         Layout.fillWidth: true
@@ -2982,7 +3412,7 @@ Item {
         NIcon {
           icon: iconName
           pointSize: Style.fontSizeM
-          color: root.componentAccent(miniMeter.styleKey)
+          color: miniMeter.fillColor
         }
 
         NText {
@@ -3000,20 +3430,57 @@ Item {
         }
       }
 
+      NText {
+        Layout.fillWidth: true
+        visible: detailText !== ""
+        text: detailText
+        color: Qt.alpha(root.componentText(miniMeter.styleKey, false), 0.74)
+        pointSize: Style.fontSizeXXS
+        elide: Text.ElideRight
+      }
+
       Rectangle {
         Layout.fillWidth: true
-        Layout.preferredHeight: Math.max(4, Math.round(5 * root.panelUnit))
+        Layout.preferredHeight: Math.max(5, Math.round(6 * root.panelUnit))
         radius: height / 2
-        color: Qt.alpha(Color.mOutline, 0.22)
+        color: Qt.alpha(Color.mOutline, 0.16)
+        clip: true
 
         Rectangle {
-          width: parent.width * Math.max(0, Math.min(1, ratio))
+          width: parent.width * miniMeter.safeRatio
           height: parent.height
           radius: parent.radius
-          color: root.componentAccent(miniMeter.styleKey)
+          color: miniMeter.fillColor
+
+          Rectangle {
+            anchors.fill: parent
+            radius: parent.radius
+            opacity: 0.12
+            gradient: Gradient {
+              orientation: Gradient.Horizontal
+              GradientStop { position: 0.0; color: Qt.rgba(1, 1, 1, 0) }
+              GradientStop { position: 0.55; color: Qt.rgba(1, 1, 1, 0.16) }
+              GradientStop { position: 1.0; color: Qt.rgba(1, 1, 1, 0) }
+            }
+          }
 
           Behavior on width {
-            NumberAnimation { duration: Style.animationNormal; easing.type: Easing.OutCubic }
+            NumberAnimation { duration: root.dashboardPerformanceMode ? 0 : Style.animationNormal; easing.type: Easing.OutCubic }
+          }
+        }
+
+        Rectangle {
+          width: Math.max(6, Math.round(7 * root.panelUnit))
+          height: width
+          radius: width / 2
+          x: Math.max(0, Math.min(parent.width - width, parent.width * miniMeter.safeRatio - width / 2))
+          y: (parent.height - height) / 2
+          visible: miniMeter.safeRatio > 0.02
+          color: miniMeter.fillColor
+          opacity: 0.78
+
+          Behavior on x {
+            NumberAnimation { duration: root.dashboardPerformanceMode ? 0 : Style.animationNormal; easing.type: Easing.OutCubic }
           }
         }
       }
@@ -3119,7 +3586,7 @@ Item {
           color: SystemStatService.getDiskColor(diskPager.currentPath)
 
           Behavior on width {
-            NumberAnimation { duration: Style.animationNormal; easing.type: Easing.OutCubic }
+            NumberAnimation { duration: root.dashboardPerformanceMode ? 0 : Style.animationNormal; easing.type: Easing.OutCubic }
           }
         }
       }
@@ -3200,6 +3667,7 @@ Item {
     property var values: []
     property real maxValue: 100
     property color lineColor: Color.mPrimary
+    property real pulsePhase: 0
 
     color: Qt.alpha(Color.mSurface, 0.32)
     radius: Style.radiusS
@@ -3208,9 +3676,17 @@ Item {
     onValuesChanged: graphCanvas.requestPaint()
     onLineColorChanged: graphCanvas.requestPaint()
     onMaxValueChanged: graphCanvas.requestPaint()
+    onPulsePhaseChanged: graphCanvas.requestPaint()
 
     function colorToRgba(c, alpha) {
       return "rgba(" + Math.round(c.r * 255) + "," + Math.round(c.g * 255) + "," + Math.round(c.b * 255) + "," + alpha + ")";
+    }
+
+    Timer {
+      interval: 80
+      repeat: true
+      running: historyGraph.visible && !root.dashboardPerformanceMode && !Settings.data.general.animationDisabled
+      onTriggered: historyGraph.pulsePhase = (historyGraph.pulsePhase + 0.055) % 1
     }
 
     ColumnLayout {
@@ -3255,30 +3731,78 @@ Item {
           if (count < 2)
             return;
 
-          ctx.strokeStyle = historyGraph.colorToRgba(Color.mOutline, 0.18);
+          const pad = Math.max(2, Math.round(3 * root.panelUnit));
+          const graphW = Math.max(1, width - pad * 2);
+          const graphH = Math.max(1, height - pad * 2);
+          const points = [];
+          const max = Math.max(1, historyGraph.maxValue);
+          for (let i = 0; i < count; i++) {
+            const value = root.clamp(Number(vals[i] || 0) / max, 0, 1);
+            points.push({
+                          x: pad + (count === 1 ? 0 : (graphW * i / (count - 1))),
+                          y: pad + graphH - (graphH * value)
+                        });
+          }
+
+          ctx.strokeStyle = historyGraph.colorToRgba(Color.mOutline, 0.11);
           ctx.lineWidth = 1;
           for (let i = 1; i < 3; i++) {
-            const y = height * i / 3;
+            const y = pad + graphH * i / 3;
             ctx.beginPath();
-            ctx.moveTo(0, y);
-            ctx.lineTo(width, y);
+            ctx.moveTo(pad, y);
+            ctx.lineTo(width - pad, y);
             ctx.stroke();
           }
 
-          const max = Math.max(1, historyGraph.maxValue);
-          ctx.strokeStyle = historyGraph.colorToRgba(historyGraph.lineColor, 1);
-          ctx.lineWidth = Math.max(1.5, 2 * root.panelUnit);
+          const areaGradient = ctx.createLinearGradient(0, pad, 0, height - pad);
+          areaGradient.addColorStop(0, historyGraph.colorToRgba(historyGraph.lineColor, 0.28));
+          areaGradient.addColorStop(0.62, historyGraph.colorToRgba(historyGraph.lineColor, 0.08));
+          areaGradient.addColorStop(1, historyGraph.colorToRgba(historyGraph.lineColor, 0.0));
+
           ctx.beginPath();
-          for (let i = 0; i < count; i++) {
-            const value = root.clamp(Number(vals[i] || 0) / max, 0, 1);
-            const x = count === 1 ? 0 : (width * i / (count - 1));
-            const y = height - (height * value);
-            if (i === 0)
-              ctx.moveTo(x, y);
-            else
-              ctx.lineTo(x, y);
+          ctx.moveTo(points[0].x, height - pad);
+          ctx.lineTo(points[0].x, points[0].y);
+          for (let i = 1; i < points.length; i++) {
+            const prev = points[i - 1];
+            const cur = points[i];
+            const midX = (prev.x + cur.x) / 2;
+            ctx.quadraticCurveTo(prev.x, prev.y, midX, (prev.y + cur.y) / 2);
+            ctx.quadraticCurveTo(cur.x, cur.y, cur.x, cur.y);
+          }
+          ctx.lineTo(points[points.length - 1].x, height - pad);
+          ctx.closePath();
+          ctx.fillStyle = areaGradient;
+          ctx.fill();
+
+          ctx.shadowColor = historyGraph.colorToRgba(historyGraph.lineColor, 0.22);
+          ctx.shadowBlur = Math.round(8 * root.panelUnit);
+          ctx.strokeStyle = historyGraph.colorToRgba(historyGraph.lineColor, 0.96);
+          ctx.lineWidth = Math.max(1.6, 2.2 * root.panelUnit);
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          ctx.beginPath();
+          ctx.moveTo(points[0].x, points[0].y);
+          for (let i = 1; i < points.length; i++) {
+            const prev = points[i - 1];
+            const cur = points[i];
+            const midX = (prev.x + cur.x) / 2;
+            ctx.quadraticCurveTo(prev.x, prev.y, midX, (prev.y + cur.y) / 2);
+            ctx.quadraticCurveTo(cur.x, cur.y, cur.x, cur.y);
           }
           ctx.stroke();
+          ctx.shadowBlur = 0;
+
+          const last = points[points.length - 1];
+          const pulse = 0.5 + Math.sin(historyGraph.pulsePhase * Math.PI * 2) * 0.5;
+          ctx.fillStyle = historyGraph.colorToRgba(historyGraph.lineColor, 0.18 + pulse * 0.12);
+          ctx.beginPath();
+          ctx.arc(last.x, last.y, Math.max(4, 6 * root.panelUnit + pulse * 2), 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = historyGraph.colorToRgba(historyGraph.lineColor, 1);
+          ctx.beginPath();
+          ctx.arc(last.x, last.y, Math.max(2.2, 3 * root.panelUnit), 0, Math.PI * 2);
+          ctx.fill();
         }
       }
     }
@@ -3318,6 +3842,8 @@ Item {
   component AudioDetailsCard: DashboardCard {
     styleKey: "systemControls"
     styleRoot: true
+    detailTransition: true
+    detailTransitionDirection: "right"
     clip: true
 
     ColumnLayout {
@@ -3621,6 +4147,8 @@ Item {
   component MediaDetailsCard: DashboardCard {
     styleKey: "media"
     styleRoot: true
+    detailTransition: true
+    detailTransitionDirection: "right"
     clip: true
 
     ColumnLayout {
@@ -3927,7 +4455,7 @@ Item {
               }
 
               Behavior on opacity {
-                NumberAnimation { duration: Style.animationFast }
+                NumberAnimation { duration: root.dashboardPerformanceMode ? 0 : Style.animationFast }
               }
             }
           }
@@ -4341,7 +4869,7 @@ Item {
         border.width: Style.borderL
 
         Behavior on color {
-          ColorAnimation { duration: Style.animationFast }
+          ColorAnimation { duration: root.dashboardPerformanceMode ? 0 : Style.animationFast }
         }
       }
     }
@@ -4436,6 +4964,8 @@ Item {
   component NotificationsDetailsCard: DashboardCard {
     styleKey: "notifications"
     styleRoot: true
+    detailTransition: true
+    detailTransitionDirection: "right"
     clip: true
 
     ColumnLayout {
@@ -4657,15 +5187,15 @@ Item {
     clip: true
 
     Behavior on Layout.preferredHeight {
-      NumberAnimation { duration: Style.animationNormal; easing.type: Easing.OutCubic }
+      NumberAnimation { duration: root.dashboardPerformanceMode ? 0 : Style.animationNormal; easing.type: Easing.OutCubic }
     }
 
     Behavior on color {
-      ColorAnimation { duration: Style.animationFast; easing.type: Easing.OutCubic }
+      ColorAnimation { duration: root.dashboardPerformanceMode ? 0 : Style.animationFast; easing.type: Easing.OutCubic }
     }
 
     Behavior on border.color {
-      ColorAnimation { duration: Style.animationFast; easing.type: Easing.OutCubic }
+      ColorAnimation { duration: root.dashboardPerformanceMode ? 0 : Style.animationFast; easing.type: Easing.OutCubic }
     }
 
     ColumnLayout {
@@ -4810,15 +5340,15 @@ Item {
     id: mediaCard
 
     color: root.componentColor("media", "background", root.musicActive ? Qt.alpha(Color.mSurfaceVariant, 0.9) : Qt.alpha(Color.mSurfaceVariant, 0.82))
-    border.color: borderEffectVisible ? "transparent" : (root.musicActive ? Qt.alpha(root.componentAccent("media"), 0.32) : Qt.alpha(Color.mOutline, 0.16))
+    border.color: borderEffectVisible ? Qt.alpha(root.componentAccent("media"), 0.42) : (root.musicActive ? Qt.alpha(root.componentAccent("media"), 0.32) : Qt.alpha(Color.mOutline, 0.16))
     clip: true
 
     Behavior on color {
-      ColorAnimation { duration: Style.animationNormal; easing.type: Easing.OutCubic }
+      ColorAnimation { duration: root.dashboardPerformanceMode ? 0 : Style.animationNormal; easing.type: Easing.OutCubic }
     }
 
     Behavior on border.color {
-      ColorAnimation { duration: Style.animationNormal; easing.type: Easing.OutCubic }
+      ColorAnimation { duration: root.dashboardPerformanceMode ? 0 : Style.animationNormal; easing.type: Easing.OutCubic }
     }
 
     Rectangle {
@@ -4827,7 +5357,7 @@ Item {
       color: root.componentAccent("media")
       opacity: root.musicActive ? 0.04 : 0
       Behavior on opacity {
-        NumberAnimation { duration: Style.animationNormal; easing.type: Easing.OutCubic }
+        NumberAnimation { duration: root.dashboardPerformanceMode ? 0 : Style.animationNormal; easing.type: Easing.OutCubic }
       }
     }
 
@@ -4835,7 +5365,7 @@ Item {
       anchors.fill: parent
       anchors.margins: Math.round(4 * root.panelUnit)
       effect: root.mediaVisualizerEffect
-      active: root.musicActive
+      active: !root.dashboardPerformanceMode && root.musicActive
       clipRadius: Math.max(0, mediaCard.radius - Math.round(4 * root.panelUnit))
     }
 
@@ -5044,7 +5574,7 @@ Item {
     opacity: active ? 1 : 0.24
 
     Behavior on opacity {
-      NumberAnimation { duration: Style.animationNormal; easing.type: Easing.OutCubic }
+      NumberAnimation { duration: root.dashboardPerformanceMode ? 0 : Style.animationNormal; easing.type: Easing.OutCubic }
     }
 
     onValuesChanged: {
@@ -5503,6 +6033,8 @@ Item {
   component WeatherDetailsCard: DashboardCard {
     styleKey: "calendar"
     styleRoot: true
+    detailTransition: true
+    detailTransitionDirection: "right"
     clip: true
 
     readonly property bool weatherReady: Settings.data.location.weatherEnabled && LocationService.data.weather !== null
@@ -5754,6 +6286,8 @@ Item {
   component CalendarDetailsCard: DashboardCard {
     styleKey: "calendar"
     styleRoot: true
+    detailTransition: true
+    detailTransitionDirection: "right"
     clip: true
 
     ColumnLayout {
@@ -5888,6 +6422,8 @@ Item {
     id: screenUsageDetails
     styleKey: "screenUsage"
     styleRoot: true
+    detailTransition: true
+    detailTransitionDirection: "right"
 
     readonly property var allApps: root.screenUsageTopApps(-1, root.screenUsageRangeDays)
     readonly property int maxAppSeconds: root.screenUsageMaxAppSeconds(allApps)

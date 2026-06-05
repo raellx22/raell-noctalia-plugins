@@ -24,6 +24,9 @@ ColumnLayout {
   property string editMicrophoneSliderEffect: cfg.microphoneSliderEffect ?? defaults.microphoneSliderEffect ?? "pulse"
   property string editAvatarMusicEffect: cfg.avatarMusicEffect ?? defaults.avatarMusicEffect ?? "ring"
   property string editAvatarShape: cfg.avatarShape ?? defaults.avatarShape ?? "circle"
+  property string editProfileCardShape: cfg.profileCardShape ?? defaults.profileCardShape ?? "rounded"
+  property bool editFollowNoctaliaPerformanceMode: cfg.followNoctaliaPerformanceMode ?? defaults.followNoctaliaPerformanceMode ?? true
+  property bool editPowerSaverPerformanceMode: cfg.powerSaverPerformanceMode ?? defaults.powerSaverPerformanceMode ?? true
   property string editProfileDanceGifPath: cfg.profileDanceGifPath ?? defaults.profileDanceGifPath ?? ""
   property bool editShowProfileDanceGif: cfg.showProfileDanceGif ?? defaults.showProfileDanceGif ?? true
   property bool editShowProfileWallpaper: cfg.showProfileWallpaper ?? defaults.showProfileWallpaper ?? true
@@ -47,7 +50,7 @@ ColumnLayout {
   property color editProfileCoverBorderColor4: cfg.profileCoverBorderColor4 ?? defaults.profileCoverBorderColor4 ?? "#f38ba8"
   property color editProfileCoverBorderColor5: cfg.profileCoverBorderColor5 ?? defaults.profileCoverBorderColor5 ?? "#a6e3a1"
   property var editComponentStyles: Object.assign({}, cfg.componentStyles ?? defaults.componentStyles ?? ({}))
-  property string editComponentStyleTarget: "calendar"
+  property string editComponentStyleTarget: "__global"
   property bool editShowBarMediaInfo: cfg.showBarMediaInfo ?? defaults.showBarMediaInfo ?? true
   property bool editBarMediaShowWhenPaused: cfg.barMediaShowWhenPaused ?? defaults.barMediaShowWhenPaused ?? false
   property bool editBarMediaShowAlbumArt: cfg.barMediaShowAlbumArt ?? defaults.barMediaShowAlbumArt ?? true
@@ -480,6 +483,16 @@ ColumnLayout {
       { "key": "flowEase", "name": pluginApi?.tr("settings.profileCoverBorderFlowEase") },
       { "key": "spark", "name": pluginApi?.tr("settings.profileCoverBorderSpark") },
       { "key": "pulse", "name": pluginApi?.tr("settings.profileCoverBorderPulse") },
+      { "key": "chase", "name": pluginApi?.tr("settings.profileCoverBorderChase") },
+      { "key": "comet", "name": pluginApi?.tr("settings.profileCoverBorderComet") },
+      { "key": "neon", "name": pluginApi?.tr("settings.profileCoverBorderNeon") },
+      { "key": "corners", "name": pluginApi?.tr("settings.profileCoverBorderCorners") },
+      { "key": "orbitDots", "name": pluginApi?.tr("settings.profileCoverBorderOrbitDots") },
+      { "key": "scan", "name": pluginApi?.tr("settings.profileCoverBorderScan") },
+      { "key": "profileAurora", "name": pluginApi?.tr("settings.profileCoverBorderAurora") },
+      { "key": "profileHalo", "name": pluginApi?.tr("settings.profileCoverBorderHalo") },
+      { "key": "profileHeartbeat", "name": pluginApi?.tr("settings.profileCoverBorderHeartbeat") },
+      { "key": "profileSpotlight", "name": pluginApi?.tr("settings.profileCoverBorderSpotlight") },
       { "key": "reactivePulse", "name": pluginApi?.tr("settings.profileCoverBorderReactivePulse") },
       { "key": "reactiveFlow", "name": pluginApi?.tr("settings.profileCoverBorderReactiveFlow") },
       { "key": "reactiveSpark", "name": pluginApi?.tr("settings.profileCoverBorderReactiveSpark") }
@@ -507,6 +520,21 @@ ColumnLayout {
       value: root.editProfileCoverBorderSpeed
       onMoved: root.editProfileCoverBorderSpeed = value
     }
+  }
+
+  NComboBox {
+    Layout.fillWidth: true
+    label: pluginApi?.tr("settings.profileCardShape")
+    description: pluginApi?.tr("settings.profileCardShapeDesc")
+    model: [
+      { "key": "rounded", "name": pluginApi?.tr("settings.profileCardShapeRounded") },
+      { "key": "soft", "name": pluginApi?.tr("settings.profileCardShapeSoft") },
+      { "key": "pill", "name": pluginApi?.tr("settings.profileCardShapePill") },
+      { "key": "sharp", "name": pluginApi?.tr("settings.profileCardShapeSharp") }
+    ]
+    currentKey: root.editProfileCardShape
+    onSelected: key => root.editProfileCardShape = key
+    defaultValue: defaults.profileCardShape ?? "rounded"
   }
 
   NComboBox {
@@ -574,6 +602,31 @@ ColumnLayout {
     Layout.fillWidth: true
     label: pluginApi?.tr("settings.dashboardMusicEffects")
     description: pluginApi?.tr("settings.dashboardMusicEffectsDesc")
+  }
+
+  NText {
+    text: pluginApi?.tr("settings.dashboardPerformanceMode")
+    pointSize: Style.fontSizeM
+    font.weight: Style.fontWeightBold
+    color: Color.mOnSurface
+  }
+
+  NToggle {
+    Layout.fillWidth: true
+    label: pluginApi?.tr("settings.followNoctaliaPerformanceMode")
+    description: pluginApi?.tr("settings.followNoctaliaPerformanceModeDesc")
+    checked: root.editFollowNoctaliaPerformanceMode
+    onToggled: checked => root.editFollowNoctaliaPerformanceMode = checked
+    defaultValue: defaults.followNoctaliaPerformanceMode ?? true
+  }
+
+  NToggle {
+    Layout.fillWidth: true
+    label: pluginApi?.tr("settings.powerSaverPerformanceMode")
+    description: pluginApi?.tr("settings.powerSaverPerformanceModeDesc")
+    checked: root.editPowerSaverPerformanceMode
+    onToggled: checked => root.editPowerSaverPerformanceMode = checked
+    defaultValue: defaults.powerSaverPerformanceMode ?? true
   }
 
   NComboBox {
@@ -991,6 +1044,7 @@ ColumnLayout {
       label: pluginApi?.tr("settings.componentStyleTarget")
       description: pluginApi?.tr("settings.componentStyleTargetDesc")
       model: [
+        { "key": "__global", "name": pluginApi?.tr("settings.componentAll") },
         { "key": "profile", "name": pluginApi?.tr("settings.componentProfile") },
         { "key": "quickActions", "name": pluginApi?.tr("settings.componentQuickActions") },
         { "key": "recording", "name": pluginApi?.tr("settings.componentRecording") },
@@ -1004,7 +1058,7 @@ ColumnLayout {
       ]
       currentKey: root.editComponentStyleTarget
       onSelected: key => root.editComponentStyleTarget = key
-      defaultValue: "calendar"
+      defaultValue: "__global"
     }
 
     NToggle {
@@ -1266,6 +1320,12 @@ ColumnLayout {
         { "key": "flowEase", "name": pluginApi?.tr("settings.profileCoverBorderFlowEase") },
         { "key": "spark", "name": pluginApi?.tr("settings.profileCoverBorderSpark") },
         { "key": "pulse", "name": pluginApi?.tr("settings.profileCoverBorderPulse") },
+        { "key": "chase", "name": pluginApi?.tr("settings.profileCoverBorderChase") },
+        { "key": "comet", "name": pluginApi?.tr("settings.profileCoverBorderComet") },
+        { "key": "neon", "name": pluginApi?.tr("settings.profileCoverBorderNeon") },
+        { "key": "corners", "name": pluginApi?.tr("settings.profileCoverBorderCorners") },
+        { "key": "orbitDots", "name": pluginApi?.tr("settings.profileCoverBorderOrbitDots") },
+        { "key": "scan", "name": pluginApi?.tr("settings.profileCoverBorderScan") },
         { "key": "reactivePulse", "name": pluginApi?.tr("settings.profileCoverBorderReactivePulse") },
         { "key": "reactiveFlow", "name": pluginApi?.tr("settings.profileCoverBorderReactiveFlow") },
         { "key": "reactiveSpark", "name": pluginApi?.tr("settings.profileCoverBorderReactiveSpark") }
@@ -1310,11 +1370,32 @@ ColumnLayout {
     return value !== "" ? value : fallback;
   }
 
+  function componentStyleTargetKeys() {
+    return [
+      "profile",
+      "quickActions",
+      "recording",
+      "performance",
+      "systemControls",
+      "notifications",
+      "media",
+      "calendar",
+      "screenUsage",
+      "barWidget"
+    ];
+  }
+
   function setComponentStyleValue(field, value) {
     const styles = Object.assign({}, root.editComponentStyles || {});
-    const style = Object.assign({}, styles[root.editComponentStyleTarget] || {});
-    style[field] = value;
-    styles[root.editComponentStyleTarget] = style;
+    const targets = root.editComponentStyleTarget === "__global" ? ["__global"].concat(root.componentStyleTargetKeys()) : [root.editComponentStyleTarget];
+
+    for (let i = 0; i < targets.length; i++) {
+      const key = targets[i];
+      const style = Object.assign({}, styles[key] || {});
+      style[field] = value;
+      styles[key] = style;
+    }
+
     root.editComponentStyles = styles;
   }
 
@@ -1336,6 +1417,9 @@ ColumnLayout {
     pluginApi.pluginSettings.microphoneSliderEffect = root.editMicrophoneSliderEffect;
     pluginApi.pluginSettings.avatarMusicEffect = root.editAvatarMusicEffect;
     pluginApi.pluginSettings.avatarShape = root.editAvatarShape;
+    pluginApi.pluginSettings.profileCardShape = root.editProfileCardShape;
+    pluginApi.pluginSettings.followNoctaliaPerformanceMode = root.editFollowNoctaliaPerformanceMode;
+    pluginApi.pluginSettings.powerSaverPerformanceMode = root.editPowerSaverPerformanceMode;
     pluginApi.pluginSettings.profileDanceGifPath = root.editProfileDanceGifPath;
     pluginApi.pluginSettings.showProfileDanceGif = root.editShowProfileDanceGif;
     pluginApi.pluginSettings.showProfileWallpaper = root.editShowProfileWallpaper;

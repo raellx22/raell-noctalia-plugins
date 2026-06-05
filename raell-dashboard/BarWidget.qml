@@ -3,6 +3,7 @@ import QtQuick.Layouts
 import Quickshell
 import qs.Commons
 import qs.Services.Media
+import qs.Services.Power
 import qs.Services.UI
 import qs.Widgets
 import qs.Widgets.AudioSpectrum
@@ -46,6 +47,9 @@ Item {
   readonly property string scrollingMode: cfg.barMediaScrollingMode ?? defaults.barMediaScrollingMode ?? "hover"
   readonly property string textColorKey: cfg.barMediaTextColor ?? defaults.barMediaTextColor ?? "none"
   readonly property color textColor: Color.resolveColorKey(textColorKey)
+  readonly property bool followNoctaliaPerformanceMode: cfg.followNoctaliaPerformanceMode ?? defaults.followNoctaliaPerformanceMode ?? true
+  readonly property bool powerSaverPerformanceMode: cfg.powerSaverPerformanceMode ?? defaults.powerSaverPerformanceMode ?? true
+  readonly property bool dashboardPerformanceMode: (followNoctaliaPerformanceMode && PowerProfileService.noctaliaPerformanceMode) || (powerSaverPerformanceMode && PowerProfileService.available && PowerProfileService.profile === 0)
   readonly property var componentStyles: cfg.componentStyles ?? ({})
   readonly property string styleKey: "barWidget"
   readonly property color effectiveTextColor: componentColor("text", textColorKey === "none" ? Color.mOnSurface : textColor)
@@ -67,14 +71,57 @@ Item {
     return showArtistFirst ? (artist ? `${artist} - ${track}` : track) : (artist ? `${track} - ${artist}` : track);
   }
   readonly property string spectrumComponentId: "plugin:raell-dashboard:bar:" + screenName + ":" + section + ":" + sectionWidgetIndex
-  readonly property bool needsSpectrum: showMediaMode && showVisualizer && visualizerType !== "" && visualizerType !== "none"
+  readonly property bool needsSpectrum: !dashboardPerformanceMode && showMediaMode && showVisualizer && visualizerType !== "" && visualizerType !== "none"
   readonly property var spectrumValues: SpectrumService.values
   readonly property real spectrumEnergy: averageSpectrum()
   readonly property real titleMeasuredWidth: Math.max(0, titleMetrics.advanceWidth)
 
   function componentStyle() {
     const styles = root.componentStyles || {};
-    return styles[root.styleKey] || {};
+    const globalStyle = styles.__global || {};
+    const localStyle = styles[root.styleKey] || {};
+    const merged = {};
+    root.mergeComponentStyle(merged, globalStyle);
+    root.mergeComponentStyle(merged, localStyle);
+
+    return merged;
+  }
+
+  function mergeComponentStyle(target, source) {
+    if (!source)
+      return;
+
+    const colorFields = ["background", "text", "subtext", "accent", "buttonBackground", "buttonText"];
+    if (source.enabled === true) {
+      target.enabled = true;
+      for (let i = 0; i < colorFields.length; i++) {
+        const field = colorFields[i];
+        if (source[field] !== undefined)
+          target[field] = source[field];
+      }
+    }
+
+    const borderFields = [
+      "borderWidth",
+      "borderScope",
+      "borderColorMode",
+      "borderColorCount",
+      "borderColor1",
+      "borderColor2",
+      "borderColor3",
+      "borderColor4",
+      "borderColor5",
+      "borderAnimation",
+      "borderSpeed"
+    ];
+    if (source.borderEnabled === true) {
+      target.borderEnabled = true;
+      for (let i = 0; i < borderFields.length; i++) {
+        const field = borderFields[i];
+        if (source[field] !== undefined)
+          target[field] = source[field];
+      }
+    }
   }
 
   function componentColor(field, fallback) {
@@ -97,6 +144,8 @@ Item {
   }
 
   function componentBorderVisible() {
+    if (root.dashboardPerformanceMode)
+      return false;
     if (!root.componentBorderEnabled())
       return false;
     return root.componentBorderScope() !== "children";
@@ -188,13 +237,13 @@ Item {
 
   Behavior on implicitWidth {
     NumberAnimation {
-      duration: Style.animationNormal
+      duration: root.dashboardPerformanceMode ? 0 : Style.animationNormal
       easing.type: Easing.InOutCubic
     }
   }
 
   NumberAnimation on borderPhase {
-    running: root.componentBorderVisible() && root.componentStyle().borderAnimation !== "static"
+    running: !root.dashboardPerformanceMode && root.componentBorderVisible() && root.componentStyle().borderAnimation !== "static"
     from: 0
     to: 1000
     duration: 60000
@@ -210,13 +259,13 @@ Item {
     height: Style.toOdd(root.capsuleHeight)
     radius: Style.radiusL
     color: root.componentColor("background", root.needsSpectrum ? Qt.alpha(Color.mSurfaceVariant, 0.52 + root.spectrumEnergy * 0.18) : Style.capsuleColor)
-    border.color: root.componentBorderVisible() ? "transparent" : root.componentColor("accent", root.needsSpectrum ? Qt.alpha(root.effectiveAccentColor, 0.22 + root.spectrumEnergy * 0.46) : Style.capsuleBorderColor)
-    border.width: root.componentBorderVisible() ? 0 : Style.capsuleBorderWidth
+    border.color: root.componentBorderVisible() ? Qt.alpha(root.effectiveAccentColor, 0.42) : root.componentColor("accent", root.needsSpectrum ? Qt.alpha(root.effectiveAccentColor, 0.22 + root.spectrumEnergy * 0.46) : Style.capsuleBorderColor)
+    border.width: root.componentBorderVisible() ? Math.max(1, Style.capsuleBorderWidth) : Style.capsuleBorderWidth
     clip: true
 
     Behavior on width {
       NumberAnimation {
-        duration: Style.animationNormal
+        duration: root.dashboardPerformanceMode ? 0 : Style.animationNormal
         easing.type: Easing.InOutCubic
       }
     }
@@ -296,6 +345,72 @@ Item {
         ctx.quadraticCurveTo(x, y, x + rr, y);
       }
 
+      function borderPoint(t, inset, radius) {
+        const x = inset;
+        const y = inset;
+        const w = width - inset * 2;
+        const h = height - inset * 2;
+        const r = Math.min(radius, w / 2, h / 2);
+        const top = Math.max(1, w - r * 2);
+        const side = Math.max(1, h - r * 2);
+        const arc = Math.PI * r / 2;
+        const perimeter = top * 2 + side * 2 + arc * 4;
+        let d = ((t % 1) + 1) % 1 * perimeter;
+
+        if (d < top)
+          return { x: x + r + d, y: y, angle: 0 };
+        d -= top;
+        if (d < arc) {
+          const a = -Math.PI / 2 + d / arc * Math.PI / 2;
+          return { x: x + w - r + Math.cos(a) * r, y: y + r + Math.sin(a) * r, angle: a + Math.PI / 2 };
+        }
+        d -= arc;
+        if (d < side)
+          return { x: x + w, y: y + r + d, angle: Math.PI / 2 };
+        d -= side;
+        if (d < arc) {
+          const a = d / arc * Math.PI / 2;
+          return { x: x + w - r + Math.cos(a) * r, y: y + h - r + Math.sin(a) * r, angle: a + Math.PI / 2 };
+        }
+        d -= arc;
+        if (d < top)
+          return { x: x + w - r - d, y: y + h, angle: Math.PI };
+        d -= top;
+        if (d < arc) {
+          const a = Math.PI / 2 + d / arc * Math.PI / 2;
+          return { x: x + r + Math.cos(a) * r, y: y + h - r + Math.sin(a) * r, angle: a + Math.PI / 2 };
+        }
+        d -= arc;
+        if (d < side)
+          return { x: x, y: y + h - r - d, angle: -Math.PI / 2 };
+
+        d -= side;
+        const a = Math.PI + d / arc * Math.PI / 2;
+        return { x: x + r + Math.cos(a) * r, y: y + r + Math.sin(a) * r, angle: a + Math.PI / 2 };
+      }
+
+      function drawSpark(ctx, t, size, color, alpha, inset, radius) {
+        const p = borderPoint(t, inset, radius);
+        const nx = Math.cos(p.angle + Math.PI / 2);
+        const ny = Math.sin(p.angle + Math.PI / 2);
+        const tx = Math.cos(p.angle);
+        const ty = Math.sin(p.angle);
+        ctx.fillStyle = rgba(color, alpha);
+        ctx.beginPath();
+        ctx.moveTo(p.x + nx * size * 0.25, p.y + ny * size * 0.25);
+        ctx.lineTo(p.x - tx * size * 0.55 - nx * size * 0.8, p.y - ty * size * 0.55 - ny * size * 0.8);
+        ctx.lineTo(p.x + tx * size * 1.25 - nx * size * 0.25, p.y + ty * size * 1.25 - ny * size * 0.25);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      function applyDash(ctx, pattern, offset) {
+        if (typeof ctx.setLineDash !== "function")
+          return;
+        ctx.setLineDash(pattern);
+        ctx.lineDashOffset = offset || 0;
+      }
+
       onPaint: {
         const ctx = getContext("2d");
         ctx.clearRect(0, 0, width, height);
@@ -307,11 +422,33 @@ Item {
         const inset = lineWidth / 2;
         const energy = reactive ? root.spectrumEnergy : 0;
         const alpha = reactive ? Math.max(0.48, Math.min(0.94, 0.48 + energy * 0.46)) : 0.86;
-        const raw = phase * (flow ? 0.035 : 0.16) * animationSpeed;
+        const raw = phase * (flow || animation === "scan" ? 0.035 : 0.16) * animationSpeed;
         const eased = raw + Math.sin(raw * 1.6) * 0.42;
         const p = animation === "flowEase" ? eased : raw;
+        const radius = Math.max(0, Style.radiusL - lineWidth / 2);
+        const pulse = 0.5 + Math.sin(p * 2.4) * 0.5;
+        const pathWidth = Math.max(1, (width - lineWidth) * 2 + (height - lineWidth) * 2);
+        const movingDash = animation === "chase";
+        const comet = animation === "comet";
+        const neon = animation === "neon";
+        const corners = animation === "corners";
+        const orbitDots = animation === "orbitDots";
+        const scan = animation === "scan";
 
-        if (flow && colors.length > 1) {
+        if (neon) {
+          ctx.shadowColor = rgba(colors[0], 0.45 + pulse * 0.28);
+          ctx.shadowBlur = Math.max(6, lineWidth * (2.6 + pulse * 2.2));
+        }
+
+        if (scan && colors.length > 1) {
+          const sweep = ((p * 0.22) % 1 + 1) % 1;
+          const gradient = ctx.createLinearGradient(width * (sweep - 0.45), 0, width * (sweep + 0.45), height);
+          gradient.addColorStop(0, rgba(colors[0], 0.08));
+          gradient.addColorStop(0.46, rgba(colors[1 % colors.length], alpha));
+          gradient.addColorStop(0.54, rgba(colors[2 % colors.length], alpha));
+          gradient.addColorStop(1, rgba(colors[0], 0.08));
+          ctx.strokeStyle = gradient;
+        } else if (flow && colors.length > 1) {
           const angle = p % (Math.PI * 2);
           const cx = width / 2;
           const cy = height / 2;
@@ -329,9 +466,58 @@ Item {
         }
 
         ctx.lineWidth = lineWidth;
-        animation === "reactivePulse" ? ctx.setLineDash([Math.max(8, lineWidth * 4), Math.max(5, lineWidth * 2)]) : ctx.setLineDash([]);
-        roundedRect(ctx, inset, inset, width - lineWidth, height - lineWidth, Math.max(0, Style.radiusL - lineWidth / 2));
+        if (animation === "reactivePulse")
+          applyDash(ctx, [Math.max(8, lineWidth * 4), Math.max(5, lineWidth * 2)], -(p * 52));
+        else if (movingDash)
+          applyDash(ctx, [Math.max(10, lineWidth * 5), Math.max(8, lineWidth * 4)], -(p * 52));
+        else if (comet)
+          applyDash(ctx, [Math.max(24, pathWidth * 0.12), Math.max(36, pathWidth * 0.68)], -(p * 52));
+        else
+          applyDash(ctx, [], 0);
+        roundedRect(ctx, inset, inset, width - lineWidth, height - lineWidth, radius);
         ctx.stroke();
+        ctx.shadowBlur = 0;
+        applyDash(ctx, [], 0);
+
+        if (corners) {
+          const corner = Math.min(width, height) * 0.22;
+          ctx.strokeStyle = rgba(colors[1 % colors.length], 0.48 + pulse * 0.32);
+          ctx.lineWidth = lineWidth + 1;
+          ctx.lineCap = "round";
+          for (let i = 0; i < 4; i++) {
+            const left = i === 0 || i === 3;
+            const topSide = i < 2;
+            const sx = left ? inset + radius * 0.55 : width - inset - radius * 0.55;
+            const sy = topSide ? inset : height - inset;
+            ctx.beginPath();
+            ctx.moveTo(sx, sy);
+            ctx.lineTo(left ? Math.min(sx + corner, width - inset) : Math.max(sx - corner, inset), sy);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(left ? inset : width - inset, topSide ? inset + radius * 0.55 : height - inset - radius * 0.55);
+            ctx.lineTo(left ? inset : width - inset, topSide ? Math.min(inset + radius * 0.55 + corner, height - inset) : Math.max(height - inset - radius * 0.55 - corner, inset));
+            ctx.stroke();
+          }
+        }
+
+        if (animation === "spark" || animation === "reactiveSpark" || orbitDots) {
+          const sparkCount = animation === "reactiveSpark" ? 5 : 7;
+          const boost = animation === "reactiveSpark" ? Math.max(0.45, Math.min(1.15, 0.45 + energy * 0.9)) : 0.85;
+          for (let i = 0; i < sparkCount; i++) {
+            const local = (p * 0.16 + i / sparkCount) % 1;
+            const flicker = 0.45 + 0.55 * Math.abs(Math.sin((p + i * 1.71) * 2.4));
+            const color = colors[i % colors.length];
+            if (orbitDots) {
+              const point = borderPoint(local, inset + lineWidth * 0.35, radius);
+              ctx.fillStyle = rgba(color, 0.26 + flicker * 0.5);
+              ctx.beginPath();
+              ctx.arc(point.x, point.y, Math.max(2, lineWidth * (0.75 + flicker * 0.6)), 0, Math.PI * 2);
+              ctx.fill();
+            } else {
+              drawSpark(ctx, local, Math.max(3, lineWidth * (1.4 + flicker)) * boost, color, 0.18 + flicker * 0.42, inset + lineWidth * 0.4, radius);
+            }
+          }
+        }
       }
     }
 
@@ -514,7 +700,7 @@ Item {
     z: 30
 
     Behavior on opacity {
-      NumberAnimation { duration: Style.animationFast; easing.type: Easing.OutCubic }
+      NumberAnimation { duration: root.dashboardPerformanceMode ? 0 : Style.animationFast; easing.type: Easing.OutCubic }
     }
 
     HoverHandler {
@@ -684,7 +870,7 @@ Item {
     opacity: active ? 0.78 : 0.34
 
     NumberAnimation on phase {
-      running: reactive.visible && reactive.active
+      running: reactive.visible && reactive.active && !root.dashboardPerformanceMode
       from: 0
       to: 1000
       duration: 180000
