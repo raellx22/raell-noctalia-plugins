@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 import argparse
 import atexit
+import colorsys
 import configparser
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -20,6 +22,7 @@ LOCAL_ICONS = HOME / ".local/share/icons"
 SYSTEM_ICON_DIRS = [LOCAL_ICONS, Path("/usr/share/icons")]
 GTK3_SETTINGS = HOME / ".config/gtk-3.0/settings.ini"
 GTK4_SETTINGS = HOME / ".config/gtk-4.0/settings.ini"
+HEX_COLOR_RE = re.compile(r"#[0-9a-fA-F]{6}\b")
 
 
 def plugin_root() -> Path:
@@ -92,11 +95,38 @@ def rgb_to_lab(value: str) -> tuple[float, float, float]:
 def color_distance(a: str, b: str) -> float:
     lab_a = rgb_to_lab(a)
     lab_b = rgb_to_lab(b)
-    return math.sqrt(sum((lab_a[index] - lab_b[index]) ** 2 for index in range(3)))
+    lab_distance = math.sqrt(sum((lab_a[index] - lab_b[index]) ** 2 for index in range(3)))
+    target_hue, _target_lightness, target_saturation = rgb_to_hls(a)
+    candidate_hue, _candidate_lightness, candidate_saturation = rgb_to_hls(b)
+    hue_distance = min(abs(target_hue - candidate_hue), 1 - abs(target_hue - candidate_hue))
+    hue_penalty = hue_distance * 45 * max(target_saturation, candidate_saturation)
+    chroma_penalty = abs(target_saturation - candidate_saturation) * 8
+    return lab_distance + hue_penalty + chroma_penalty
+
+
+def rgb_to_hls(value: str) -> tuple[float, float, float]:
+    r, g, b = (channel / 255 for channel in hex_to_rgb(value))
+    return colorsys.rgb_to_hls(r, g, b)
+
+
+def hls_to_hex(hue: float, lightness: float, saturation: float) -> str:
+    r, g, b = colorsys.hls_to_rgb(hue, lightness, saturation)
+    return "#{:02x}{:02x}{:02x}".format(round(r * 255), round(g * 255), round(b * 255))
+
+
+def visual_match_target(value: str) -> str:
+    value = normalize_hex(value)
+    if not value:
+        return ""
+    hue, lightness, saturation = rgb_to_hls(value)
+    if saturation < 0.1:
+        return value
+    return hls_to_hex(hue, min(0.68, max(0.42, lightness)), min(0.78, max(0.45, saturation)))
 
 
 def nearest_color(target: str, colors: dict[str, str]) -> tuple[str, str, float]:
     target = normalize_hex(target)
+    compare_target = visual_match_target(target)
     best_name = ""
     best_hex = ""
     best_distance = float("inf")
@@ -104,7 +134,7 @@ def nearest_color(target: str, colors: dict[str, str]) -> tuple[str, str, float]
         candidate = normalize_hex(value)
         if not candidate:
             continue
-        distance = color_distance(target, candidate)
+        distance = color_distance(compare_target, candidate)
         if distance < best_distance:
             best_name = name
             best_hex = candidate
@@ -195,9 +225,73 @@ def count_available_colors(theme_name: str, pack: dict) -> int:
         return 0
     available = set()
     for name in pack.get("folderColors", {}):
-        if list(theme_path.glob(f"*/places/folder-{name}.svg")):
+        if find_color_icon_path(theme_name, name):
             available.add(name)
     return len(available)
+
+
+def color_score(value: str) -> float:
+    hue, lightness, saturation = rgb_to_hls(value)
+    if lightness < 0.08 or lightness > 0.94:
+        return -1
+    return saturation * 3 + (1 - abs(lightness - 0.55)) + (0.1 if saturation > 0.18 else 0)
+
+
+def representative_svg_color(path: Path) -> str:
+    try:
+        text = path.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return ""
+    scores: dict[str, float] = {}
+    for raw in HEX_COLOR_RE.findall(text):
+        color = normalize_hex(raw)
+        score = color_score(color)
+        if score < 0:
+            continue
+        scores[color] = scores.get(color, 0) + score
+    if not scores:
+        return ""
+    return max(scores.items(), key=lambda item: item[1])[0]
+
+
+def find_color_icon_path(theme_name: str, color_name: str) -> Path | None:
+    theme_path = find_theme_path(theme_name)
+    if not theme_path:
+        return None
+    preferred = [
+        theme_path / "scalable/places" / f"folder-{color_name}.svg",
+        theme_path / "64x64/places" / f"folder-{color_name}.svg",
+        theme_path / "48x48/places" / f"folder-{color_name}.svg",
+        theme_path / "32x32/places" / f"folder-{color_name}.svg",
+        theme_path / "24x24/places" / f"folder-{color_name}.svg",
+        theme_path / "22x22/places" / f"folder-{color_name}.svg",
+        theme_path / "16x16/places" / f"folder-{color_name}.svg",
+        theme_path / "16/places" / f"folder-{color_name}.svg",
+        theme_path / "22/places" / f"folder-{color_name}.svg",
+        theme_path / "24/places" / f"folder-{color_name}.svg",
+    ]
+    for path in preferred:
+        if path.exists():
+            return path
+    matches = sorted(theme_path.glob(f"*/places/folder-{color_name}.svg"))
+    return matches[-1] if matches else None
+
+
+def resolved_folder_colors(pack: dict, base_theme: str = "") -> dict[str, str]:
+    colors = dict(pack.get("folderColors", {}))
+    if not pack.get("deriveColorsFromIcons"):
+        return colors
+    theme_name = base_theme or choose_base_theme(pack, "auto")
+    if not theme_name:
+        return colors
+    for name in list(colors):
+        path = find_color_icon_path(theme_name, name)
+        if not path:
+            continue
+        color = representative_svg_color(path)
+        if color:
+            colors[name] = color
+    return colors
 
 
 def mode_preference() -> list[str]:
@@ -281,7 +375,8 @@ def status(args) -> dict:
         color_pool = available_variant_colors(pack) or pack.get("folderColors", {})
         color_name, color_hex, distance = nearest_color(target, color_pool)
     elif target and pack:
-        color_name, color_hex, distance = nearest_color(target, pack.get("folderColors", {}))
+        base_theme = choose_base_theme(pack, args.base_theme)
+        color_name, color_hex, distance = nearest_color(target, resolved_folder_colors(pack, base_theme))
     else:
         color_name, color_hex, distance = ("", "", 0)
     return {
@@ -309,7 +404,44 @@ def write_index_theme(target_dir: Path, theme_name: str, base_theme: str) -> Non
             f"Name={theme_name}",
             f"Comment=Noctalia folder color sync derived from {base_theme}",
             f"Inherits={base_theme},hicolor",
-            "Directories=16x16/places,22x22/places,24x24/places,32x32/places,48x48/places,64x64/places",
+            "Directories=scalable/places,16/places,22/places,24/places,32/places,48/places,64/places,16x16/places,22x22/places,24x24/places,32x32/places,48x48/places,64x64/places",
+            "",
+            "[scalable/places]",
+            "Size=64",
+            "Context=Places",
+            "Type=Scalable",
+            "MinSize=16",
+            "MaxSize=512",
+            "",
+            "[16/places]",
+            "Size=16",
+            "Context=Places",
+            "Type=Fixed",
+            "",
+            "[22/places]",
+            "Size=22",
+            "Context=Places",
+            "Type=Fixed",
+            "",
+            "[24/places]",
+            "Size=24",
+            "Context=Places",
+            "Type=Fixed",
+            "",
+            "[32/places]",
+            "Size=32",
+            "Context=Places",
+            "Type=Fixed",
+            "",
+            "[48/places]",
+            "Size=48",
+            "Context=Places",
+            "Type=Fixed",
+            "",
+            "[64/places]",
+            "Size=64",
+            "Context=Places",
+            "Type=Fixed",
             "",
             "[16x16/places]",
             "Size=16",
@@ -360,7 +492,7 @@ def folder_color_target(source_name: str, color_name: str) -> str | None:
     return None
 
 
-def build_papirus_theme(base_theme: str, color_name: str, dry_run: bool) -> tuple[str, int]:
+def build_derived_theme(base_theme: str, color_name: str, dry_run: bool) -> tuple[str, int]:
     base_path = find_theme_path(base_theme)
     if not base_path:
         raise RuntimeError(f"Base theme not found: {base_theme}")
@@ -477,6 +609,7 @@ def apply(args) -> dict:
     if not target:
         raise RuntimeError(f"No usable Noctalia color found for {args.color_key}")
 
+    base_theme = ""
     if pack_type == "theme-variant":
         color_pool = available_variant_colors(pack)
         if not color_pool:
@@ -487,23 +620,22 @@ def apply(args) -> dict:
                 f"Install it first: {command}"
             )
     else:
-        color_pool = pack.get("folderColors", {})
+        base_theme = choose_base_theme(pack, args.base_theme)
+        color_pool = resolved_folder_colors(pack, base_theme)
 
     color_name, color_hex, distance = nearest_color(target, color_pool)
     if not color_name:
         raise RuntimeError("No folder color variants are configured for this pack")
 
-    base_theme = ""
     link_count = 0
     if pack_type == "theme-variant":
         theme_name = select_variant_theme(pack, color_name)
         if not theme_name:
             raise RuntimeError(f"No installed theme variant found for {color_name}")
     else:
-        base_theme = choose_base_theme(pack, args.base_theme)
         if not base_theme:
             raise RuntimeError(f"No installed theme found for {pack.get('displayName', args.pack)}")
-        theme_name, link_count = build_papirus_theme(base_theme, color_name, args.dry_run)
+        theme_name, link_count = build_derived_theme(base_theme, color_name, args.dry_run)
 
     if args.apply_gtk and not args.dry_run:
         set_gtk_theme(theme_name)

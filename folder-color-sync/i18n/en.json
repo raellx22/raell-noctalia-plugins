@@ -6,7 +6,7 @@
     "autoSync": "Auto sync",
     "autoSyncDesc": "Watch the Noctalia palette and reapply the nearest folder color when it changes.",
     "iconPack": "Icon pack",
-    "iconPackDesc": "Choose a supported installed icon pack. Papirus uses a generated local theme; Tela, Colloid, and Qogir use installed theme variants.",
+    "iconPackDesc": "Choose a supported installed icon pack. Papirus uses a generated local theme; Tela, Reversal, McMojave Circle, WhiteSur, and Colloid use installed theme variants.",
     "baseTheme": "Base theme",
     "baseThemeDesc": "The installed icon theme used as the source for folder variants.",
     "auto": "Auto detect",

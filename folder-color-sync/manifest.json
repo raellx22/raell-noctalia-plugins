@@ -1,7 +1,7 @@
 {
   "id": "folder-color-sync",
   "name": "Folder Color Sync",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "minNoctaliaVersion": "4.4.0",
   "author": "Raell",
   "license": "MIT",

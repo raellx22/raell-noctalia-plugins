@@ -102,9 +102,11 @@ ColumnLayout {
     currentKey: root.editIconPack
     model: [
       { "key": "papirus", "name": "Papirus" },
-      { "key": "tela", "name": "Tela" },
-      { "key": "colloid", "name": "Colloid" },
-      { "key": "qogir", "name": "Qogir" }
+      { "key": "tela", "name": "Tela Icons" },
+      { "key": "reversal", "name": "Reversal" },
+      { "key": "mcmojave-circle", "name": "McMojave Circle" },
+      { "key": "whitesur", "name": "WhiteSur" },
+      { "key": "colloid", "name": "Colloid" }
     ]
     onSelected: key => {
       root.editIconPack = key;

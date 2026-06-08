@@ -6,7 +6,7 @@
     "autoSync": "Sincronizar automaticamente",
     "autoSyncDesc": "Observa a paleta da Noctalia e reaplica a cor de pasta mais próxima quando ela mudar.",
     "iconPack": "Pack de ícones",
-    "iconPackDesc": "Escolha um pack instalado e suportado. Papirus usa um tema local gerado; Tela, Colloid e Qogir usam variantes instaladas.",
+    "iconPackDesc": "Escolha um pack instalado e suportado. Papirus usa um tema local gerado; Tela, Reversal, McMojave Circle, WhiteSur e Colloid usam variantes instaladas.",
     "baseTheme": "Tema base",
     "baseThemeDesc": "Tema de ícones instalado usado como fonte das variações de pasta.",
     "auto": "Detectar automaticamente",

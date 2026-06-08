@@ -4,6 +4,7 @@
       "displayName": "Papirus",
       "description": "Best supported target. Uses installed Papirus folder variants and creates a local Noctalia-derived theme.",
       "type": "prefix-folder-svg",
+      "deriveColorsFromIcons": true,
       "detectThemes": [
         "Papirus",
         "Papirus-Dark",
@@ -220,41 +221,156 @@
         "upstream": "https://github.com/vinceliuice/Colloid-icon-theme"
       }
     },
-    "qogir": {
-      "displayName": "Qogir",
-      "description": "Uses installed Qogir color variants and applies the nearest matching GTK icon theme.",
+    "reversal": {
+      "displayName": "Reversal",
+      "description": "Uses installed Reversal color variants and applies the nearest matching GTK icon theme.",
       "type": "theme-variant",
       "detectThemes": [
-        "Qogir",
-        "Qogir-Dark",
-        "Qogir-Light",
-        "Qogir-Manjaro",
-        "Qogir-Manjaro-Dark",
-        "Qogir-Manjaro-Light",
-        "Qogir-Ubuntu",
-        "Qogir-Ubuntu-Dark",
-        "Qogir-Ubuntu-Light"
+        "Reversal",
+        "Reversal-black",
+        "Reversal-blue",
+        "Reversal-brown",
+        "Reversal-cyan",
+        "Reversal-green",
+        "Reversal-grey",
+        "Reversal-lightblue",
+        "Reversal-orange",
+        "Reversal-pink",
+        "Reversal-purple",
+        "Reversal-red",
+        "Reversal-yellow"
       ],
       "themeVariants": {
-        "blue": "Qogir",
-        "manjaro": "Qogir-Manjaro",
-        "ubuntu": "Qogir-Ubuntu"
+        "yellow": "Reversal",
+        "black": "Reversal-black",
+        "blue": "Reversal-blue",
+        "brown": "Reversal-brown",
+        "cyan": "Reversal-cyan",
+        "green": "Reversal-green",
+        "grey": "Reversal-grey",
+        "lightblue": "Reversal-lightblue",
+        "orange": "Reversal-orange",
+        "pink": "Reversal-pink",
+        "purple": "Reversal-purple",
+        "red": "Reversal-red"
       },
       "modeSuffixes": {
-        "default": "",
-        "dark": "-Dark",
-        "light": "-Light"
+        "default": ""
+      },
+      "folderColors": {
+        "black": "#303030",
+        "blue": "#5294e2",
+        "brown": "#8d6e63",
+        "cyan": "#00acc1",
+        "green": "#4caf50",
+        "grey": "#757575",
+        "lightblue": "#57a9fb",
+        "orange": "#f57c00",
+        "pink": "#ec407a",
+        "purple": "#7e57c2",
+        "red": "#e53935",
+        "yellow": "#fbc02d"
+      },
+      "install": {
+        "debian": "git clone https://github.com/yeyushengfan258/Reversal-icon-theme && cd Reversal-icon-theme && ./install.sh -t all",
+        "arch": "yay -S reversal-icon-theme-git",
+        "fedora": "git clone https://github.com/yeyushengfan258/Reversal-icon-theme && cd Reversal-icon-theme && ./install.sh -t all",
+        "upstream": "https://github.com/yeyushengfan258/Reversal-icon-theme"
+      }
+    },
+    "mcmojave-circle": {
+      "displayName": "McMojave Circle",
+      "description": "Uses installed McMojave Circle color variants and applies the nearest matching GTK icon theme.",
+      "type": "theme-variant",
+      "detectThemes": [
+        "McMojave-circle",
+        "McMojave-circle-black",
+        "McMojave-circle-blue",
+        "McMojave-circle-brown",
+        "McMojave-circle-green",
+        "McMojave-circle-grey",
+        "McMojave-circle-orange",
+        "McMojave-circle-pink",
+        "McMojave-circle-purple",
+        "McMojave-circle-red",
+        "McMojave-circle-yellow"
+      ],
+      "themeVariants": {
+        "blue": "McMojave-circle",
+        "black": "McMojave-circle-black",
+        "brown": "McMojave-circle-brown",
+        "green": "McMojave-circle-green",
+        "grey": "McMojave-circle-grey",
+        "orange": "McMojave-circle-orange",
+        "pink": "McMojave-circle-pink",
+        "purple": "McMojave-circle-purple",
+        "red": "McMojave-circle-red",
+        "yellow": "McMojave-circle-yellow"
+      },
+      "modeSuffixes": {
+        "default": ""
+      },
+      "folderColors": {
+        "black": "#303030",
+        "blue": "#5294e2",
+        "brown": "#8d6e63",
+        "green": "#4caf50",
+        "grey": "#757575",
+        "orange": "#f57c00",
+        "pink": "#ec407a",
+        "purple": "#7e57c2",
+        "red": "#e53935",
+        "yellow": "#fbc02d"
+      },
+      "install": {
+        "debian": "git clone https://github.com/vinceliuice/McMojave-circle && cd McMojave-circle && ./install.sh -t all",
+        "arch": "yay -S mcmojave-circle-icon-theme",
+        "fedora": "git clone https://github.com/vinceliuice/McMojave-circle && cd McMojave-circle && ./install.sh -t all",
+        "upstream": "https://github.com/vinceliuice/McMojave-circle"
+      }
+    },
+    "whitesur": {
+      "displayName": "WhiteSur",
+      "description": "Uses installed WhiteSur color variants and applies the nearest matching GTK icon theme.",
+      "type": "theme-variant",
+      "detectThemes": [
+        "WhiteSur",
+        "WhiteSur-purple",
+        "WhiteSur-pink",
+        "WhiteSur-red",
+        "WhiteSur-orange",
+        "WhiteSur-yellow",
+        "WhiteSur-green",
+        "WhiteSur-grey"
+      ],
+      "themeVariants": {
+        "blue": "WhiteSur",
+        "purple": "WhiteSur-purple",
+        "pink": "WhiteSur-pink",
+        "red": "WhiteSur-red",
+        "orange": "WhiteSur-orange",
+        "yellow": "WhiteSur-yellow",
+        "green": "WhiteSur-green",
+        "grey": "WhiteSur-grey"
+      },
+      "modeSuffixes": {
+        "default": ""
       },
       "folderColors": {
         "blue": "#5294e2",
-        "manjaro": "#16a085",
-        "ubuntu": "#e95420"
+        "green": "#4caf50",
+        "grey": "#757575",
+        "orange": "#f57c00",
+        "pink": "#ec407a",
+        "purple": "#7e57c2",
+        "red": "#e53935",
+        "yellow": "#fbc02d"
       },
       "install": {
-        "debian": "git clone https://github.com/vinceliuice/Qogir-icon-theme && cd Qogir-icon-theme && ./install.sh -t all -c all",
-        "arch": "yay -S qogir-icon-theme",
-        "fedora": "git clone https://github.com/vinceliuice/Qogir-icon-theme && cd Qogir-icon-theme && ./install.sh -t all -c all",
-        "upstream": "https://github.com/vinceliuice/Qogir-icon-theme"
+        "debian": "git clone https://github.com/vinceliuice/WhiteSur-icon-theme && cd WhiteSur-icon-theme && ./install.sh -t all",
+        "arch": "yay -S whitesur-icon-theme-git",
+        "fedora": "git clone https://github.com/vinceliuice/WhiteSur-icon-theme && cd WhiteSur-icon-theme && ./install.sh -t all",
+        "upstream": "https://github.com/vinceliuice/WhiteSur-icon-theme"
       }
     }
   }

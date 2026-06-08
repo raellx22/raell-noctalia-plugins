@@ -23,7 +23,7 @@
     {
       "id": "folder-color-sync",
       "name": "Folder Color Sync",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "official": false,
       "author": "Raell",
       "description": "Synchronizes GTK folder icon colors with the active Noctalia palette.",
@@ -36,7 +36,7 @@
         "Icons",
         "Utility"
       ],
-      "lastUpdated": "2026-06-02T15:28:00-03:00"
+      "lastUpdated": "2026-06-08T00:00:00-03:00"
     }
   ]
 }
