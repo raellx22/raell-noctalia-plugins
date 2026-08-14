@@ -1,0 +1,118 @@
+id = "raell/dashboard"
+name = "Raell Dashboard"
+version = "2.3.0"
+plugin_api = 18
+author = "Raell"
+license = "MIT"
+icon = "layout-dashboard"
+description = "A Noctalia v5 dashboard with media, system controls, capture tools, weather, and calendar."
+tags = ["dashboard", "system", "media", "utility"]
+dependencies = []
+
+[[setting]]
+key = "profile_name"
+type = "string"
+label_key = "settings.profile_name.label"
+default = ""
+description_key = "settings.profile_name.description"
+
+[[setting]]
+key = "avatar_path"
+type = "file"
+label_key = "settings.avatar_path.label"
+default = ""
+extensions = [".png", ".jpg", ".jpeg", ".webp", ".gif"]
+
+[[setting]]
+key = "profile_cover_path"
+type = "file"
+label_key = "settings.profile_cover_path.label"
+default = ""
+extensions = [".png", ".jpg", ".jpeg", ".webp", ".gif"]
+
+[[setting]]
+key = "show_media"
+type = "bool"
+label_key = "settings.show_media.label"
+default = true
+
+[[setting]]
+key = "show_weather"
+type = "bool"
+label_key = "settings.show_weather.label"
+default = false
+
+[[setting]]
+key = "weather_latitude"
+type = "double"
+label_key = "settings.weather_latitude.label"
+default = 0.0
+min = -90.0
+max = 90.0
+visible_when = { key = "show_weather", values = ["true"] }
+
+[[setting]]
+key = "weather_longitude"
+type = "double"
+label_key = "settings.weather_longitude.label"
+default = 0.0
+min = -180.0
+max = 180.0
+visible_when = { key = "show_weather", values = ["true"] }
+
+[[setting]]
+key = "weather_location"
+type = "string"
+label_key = "settings.weather_location.label"
+default = ""
+visible_when = { key = "show_weather", values = ["true"] }
+
+[[setting]]
+key = "weather_refresh_minutes"
+type = "int"
+label_key = "settings.weather_refresh_minutes.label"
+default = 15
+min = 5
+max = 180
+visible_when = { key = "show_weather", values = ["true"] }
+
+[[setting]]
+key = "show_disks"
+type = "bool"
+label_key = "settings.show_disks.label"
+default = true
+
+[[setting]]
+key = "show_capture"
+type = "bool"
+label_key = "settings.show_capture.label"
+default = true
+
+[[setting]]
+key = "display_temperature"
+type = "bool"
+label_key = "settings.display_temperature.label"
+default = true
+
+
+[[service]]
+id = "service"
+entry = "service.luau"
+
+[[widget]]
+id = "bar"
+entry = "bar.luau"
+
+  [widget.actions]
+  middle = "none"
+
+[[panel]]
+id = "dashboard"
+entry = "panel.luau"
+width = 1120
+height = 700
+placement = "floating"
+position = "center"
+open_near_click = false
+
+dismiss_on_outside_click = true

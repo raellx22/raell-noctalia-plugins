@@ -1,0 +1,11 @@
+[[plugin]]
+id = "raell/dashboard"
+name = "Raell Dashboard"
+version = "2.3.0"
+plugin_api = 18
+author = "Raell"
+license = "MIT"
+icon = "layout-dashboard"
+description = "A Noctalia v5 dashboard with media, system controls, capture tools, weather, and calendar."
+tags = ["dashboard", "system", "media", "utility"]
+dependencies = []
