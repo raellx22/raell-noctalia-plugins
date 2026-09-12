@@ -1,6 +1,6 @@
 --!nonstrict
 
-local snapshot = {}
+local snapshot = noctalia.state.get("dashboard.snapshot") or {}
 
 local function render()
   local media = snapshot.media or {}
@@ -18,9 +18,11 @@ local function render()
     if text == "" then text = "Media" end
     table.insert(children, ui.label({ text = text, maxWidth = 180, maxLines = 1, fontWeight = "medium" }))
     table.insert(children, ui.button({
+      key = "bar-media-toggle",
       glyph = media.status == "Playing" and "player-pause" or "player-play",
       glyphSize = 14,
       variant = "ghost",
+      controlSize = "sm",
       tooltip = noctalia.tr("bar.play_pause"),
       onClick = function() noctalia.state.set("dashboard.command", { kind = "media-toggle" }) end,
     }))

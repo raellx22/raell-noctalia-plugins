@@ -23,6 +23,6 @@ The QML plugins remain in `raell-dashboard/` and `folder-color-sync/` for archiv
 
 ## Plugins
 
-- `raell/dashboard`: Noctalia v5 dashboard panel and bar widget. See [`dashboard/README.md`](dashboard/README.md) for optional tools and v5 API limitations.
+- `raell/dashboard`: modular Noctalia v5 dashboard panel and bar widget with a cached banner/GIF Profile Compositor. See [`dashboard/README.md`](dashboard/README.md) for architecture, optional tools and fallbacks.
 - `raell-dashboard`: archived Noctalia v4 QML dashboard.
 - `folder-color-sync`: archived Noctalia v4 plugin that synchronizes GTK folder icon colors with the active Noctalia palette.

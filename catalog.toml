@@ -1,8 +1,8 @@
 [[plugin]]
 id = "raell/dashboard"
 name = "Raell Dashboard"
-version = "2.3.0"
-plugin_api = 18
+version = "3.0.0"
+plugin_api = 24
 author = "Raell"
 license = "MIT"
 icon = "layout-dashboard"
